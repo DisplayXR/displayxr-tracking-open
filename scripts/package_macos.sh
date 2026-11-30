@@ -85,6 +85,12 @@ COMPONENT="$WORK/open-tracking.pkg"
 pkgbuild --root "$WORK/root" --install-location / --ownership recommended \
 	--identifier com.displayxr.tracking.open --version "$VERSION" \
 	--scripts "$SCRIPTS" "$COMPONENT"
-productbuild --package "$COMPONENT" "$OUT"
+# A synthesized Distribution plus the light/dark Installer backgrounds
+# (installer/macos/resources), so the .pkg carries the DisplayXR artwork.
+productbuild --synthesize --package "$COMPONENT" "$WORK/Distribution.xml"
+perl -pi -e 's|(<installer-gui-script[^>]*>)|$1\n    <background file="background.png" alignment="bottomleft" scaling="none"/>\n    <background-darkAqua file="background-darkAqua.png" alignment="bottomleft" scaling="none"/>|' "$WORK/Distribution.xml"
+grep -q '<background-darkAqua ' "$WORK/Distribution.xml" || { echo "Distribution.xml: background not inserted" >&2; exit 1; }
+productbuild --distribution "$WORK/Distribution.xml" --resources "$HERE/installer/macos/resources" \
+	--package-path "$WORK" "$OUT"
 "$SIGN" finalize-pkg "$OUT"
 echo "Built $OUT"
