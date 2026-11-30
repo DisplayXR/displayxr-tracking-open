@@ -95,6 +95,8 @@
 !define ALLOWLIST "Software\DisplayXR\Trust\Allowlist"
 
 Name "DisplayXR Open Tracking ${VERSION}"
+Icon "${__FILEDIR__}\assets\displayxr-tracking.ico"
+UninstallIcon "${__FILEDIR__}\assets\displayxr-tracking_uninstall.ico"
 !ifdef INNER
 	OutFile "$%TEMP%\DisplayXROpenTracking_inner.exe"
 	RequestExecutionLevel user
@@ -237,6 +239,8 @@ Section "Open Tracking provider"
 
 	SetOutPath "$INSTDIR"
 	File /r /x examples "${DIST_DIR}\*.*"
+	; Apps & Features icon: the provider DLL carries no icon resource.
+	File "/oname=displayxr-tracking.ico" "${__FILEDIR__}\assets\displayxr-tracking.ico"
 !ifdef USE_PRESIGNED_UNINST
 	File "/oname=Uninstall.exe" "$%TEMP%\OpenTracking_Uninstall.exe"
 !else
@@ -278,6 +282,7 @@ Section "Open Tracking provider"
 	WriteRegStr   HKLM "${UNINST}" "DisplayName"     "DisplayXR Open Tracking"
 	WriteRegStr   HKLM "${UNINST}" "DisplayVersion"  "${VERSION}"
 	WriteRegStr   HKLM "${UNINST}" "Publisher"       "DisplayXR"
+	WriteRegStr   HKLM "${UNINST}" "DisplayIcon"     "$INSTDIR\displayxr-tracking.ico"
 	WriteRegStr   HKLM "${UNINST}" "InstallLocation" "$INSTDIR"
 	WriteRegStr   HKLM "${UNINST}" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
 	WriteRegStr   HKLM "${UNINST}" "QuietUninstallString" "$\"$INSTDIR\Uninstall.exe$\" /S"
@@ -320,6 +325,7 @@ Section "Uninstall"
 	Delete "$INSTDIR\*.onnx"
 	Delete "$INSTDIR\*.models.json"
 	RMDir /r "$INSTDIR\licenses"
+	Delete "$INSTDIR\displayxr-tracking.ico"
 	Delete "$INSTDIR\Uninstall.exe"
 	RMDir "$INSTDIR"
 	RMDir "$PROGRAMFILES64\DisplayXR\Plugins"
