@@ -12,6 +12,6 @@ CONSOLE_UID="$(id -u "$CONSOLE_USER" 2>/dev/null || true)"
 [ -n "$CONSOLE_UID" ] || exit 0
 if launchctl print "gui/$CONSOLE_UID/com.displayxr.service" >/dev/null 2>&1; then
 	launchctl kickstart -k "gui/$CONSOLE_UID/com.displayxr.service" >/dev/null 2>&1 || true
-	echo "DisplayXR Open Tracking: restarted the DisplayXR service so it finds the provider."
+	echo "DXR Open Tracking: restarted the DisplayXR service so it finds the provider."
 fi
 exit 0

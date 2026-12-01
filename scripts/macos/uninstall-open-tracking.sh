@@ -18,4 +18,4 @@ if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != root ]; then
 		launchctl kickstart -k "gui/$CONSOLE_UID/com.displayxr.service" >/dev/null 2>&1 || true
 	fi
 fi
-echo "DisplayXR Open Tracking removed."
+echo "DXR Open Tracking removed."

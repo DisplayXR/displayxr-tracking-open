@@ -2,7 +2,7 @@
     "file_format_version": "1.0",
     "plugin": {
         "id":           "open-tracking",
-        "display_name": "DisplayXR Open Tracking",
+        "display_name": "DXR Open Tracking",
         "vendor":       "DisplayXR",
         "version":      "0.1.0",
         "binary_path":  "@OPENTRACK_BINARY@",

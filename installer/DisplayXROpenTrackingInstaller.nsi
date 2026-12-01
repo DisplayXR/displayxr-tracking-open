@@ -94,7 +94,7 @@
 !define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\DisplayXROpenTracking"
 !define ALLOWLIST "Software\DisplayXR\Trust\Allowlist"
 
-Name "DisplayXR Open Tracking ${VERSION}"
+Name "DXR Open Tracking ${VERSION}"
 ; Icon paths are relative to this script: makensis runs from its directory (as the
 ; relative !include and the INNER pass rely on). ${__FILEDIR__} doubles the directory
 ; when the script is named by a relative path.
@@ -115,8 +115,8 @@ ShowUninstDetails show
 ; under a new registry Version.
 AllowSkipFiles off
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey "ProductName" "DisplayXR Open Tracking"
-VIAddVersionKey "FileDescription" "DisplayXR open camera tracking provider installer"
+VIAddVersionKey "ProductName" "DXR Open Tracking"
+VIAddVersionKey "FileDescription" "DXR Open Tracking Installer"
 VIAddVersionKey "CompanyName" "DisplayXR"
 VIAddVersionKey "LegalCopyright" "The DisplayXR Project (BSL-1.0)"
 VIAddVersionKey "FileVersion" "${VERSION}"
@@ -203,7 +203,7 @@ Function .onInit
 	Quit
 !endif
 	${IfNot} ${RunningX64}
-		MessageBox MB_ICONSTOP|MB_OK "DisplayXR Open Tracking needs 64-bit Windows." /SD IDOK
+		MessageBox MB_ICONSTOP|MB_OK "DXR Open Tracking needs 64-bit Windows." /SD IDOK
 		SetErrorLevel 3
 		Abort
 	${EndIf}
@@ -263,7 +263,7 @@ Section "Open Tracking provider"
 
 	; The viewer-tracking row. ProbeOrder 100: ahead of the simulated provider (200).
 	WriteRegStr   HKLM "${VIEWER_ROW}" "Binary"          "$INSTDIR\${BINARY}"
-	WriteRegStr   HKLM "${VIEWER_ROW}" "DisplayName"     "DisplayXR Open Tracking"
+	WriteRegStr   HKLM "${VIEWER_ROW}" "DisplayName"     "DXR Open Tracking"
 	WriteRegStr   HKLM "${VIEWER_ROW}" "Vendor"          "DisplayXR"
 	WriteRegStr   HKLM "${VIEWER_ROW}" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
 	WriteRegDWORD HKLM "${VIEWER_ROW}" "ProbeOrder"      100
@@ -272,7 +272,7 @@ Section "Open Tracking provider"
 	; The hands row. ProbeOrder 100: behind a dedicated hand tracker (50), ahead of the simulated
 	; input providers (190 / 200).
 	WriteRegStr   HKLM "${HANDS_ROW}" "Binary"          "$INSTDIR\${BINARY}"
-	WriteRegStr   HKLM "${HANDS_ROW}" "DisplayName"     "DisplayXR Open Tracking: hands"
+	WriteRegStr   HKLM "${HANDS_ROW}" "DisplayName"     "DXR Open Tracking: hands"
 	WriteRegStr   HKLM "${HANDS_ROW}" "Vendor"          "DisplayXR"
 	WriteRegStr   HKLM "${HANDS_ROW}" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
 	WriteRegDWORD HKLM "${HANDS_ROW}" "ProbeOrder"      100
@@ -282,7 +282,7 @@ Section "Open Tracking provider"
 	WriteRegStr HKLM "${MARKER}" "InstallPath" "$INSTDIR"
 	WriteRegStr HKLM "${MARKER}" "Version" "${VERSION}"
 
-	WriteRegStr   HKLM "${UNINST}" "DisplayName"     "DisplayXR Open Tracking"
+	WriteRegStr   HKLM "${UNINST}" "DisplayName"     "DXR Open Tracking"
 	WriteRegStr   HKLM "${UNINST}" "DisplayVersion"  "${VERSION}"
 	WriteRegStr   HKLM "${UNINST}" "Publisher"       "DisplayXR"
 	WriteRegStr   HKLM "${UNINST}" "DisplayIcon"     "$INSTDIR\displayxr-tracking.ico"
