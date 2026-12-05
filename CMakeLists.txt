@@ -27,7 +27,7 @@ endif()
 # The runtime release the vendored include/xrt/ headers were generated from (README "The ABI it
 # builds against"). Metadata only: nothing compiles against it. A vX.Y.Z tag: the runtime's
 # downstream-pins `layout` track reads it to decide when a runtime release needs a rebuild here.
-set(DXR_RUNTIME_GIT_TAG "v2.70.8")
+set(DXR_RUNTIME_GIT_TAG "v2.74.2")
 # The oldest runtime this provider supports (X.Y.Z, no "v"): the first whose tracking host may open
 # the camera on macOS. The macOS .pkg refuses an older runtime; the runtime's catalog reads it as
 # the item's floor.
