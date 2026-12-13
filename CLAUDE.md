@@ -38,11 +38,14 @@ as pinned, hash-checked archives; never commit a model blob.
   OS), Media Foundation (`ot_capture_mf.cpp`, Windows), a stub (Linux); one shared,
   reference-counted stream per device per process. `src/ot_camera_refusal.{c,h}` — the runtime's
   built-in tracker-camera denylist, applied to every enumeration (keep it equal to the runtime's).
+- `src/ot_camera_choice.{c,h}` — which camera `DEVICE` empty means, the waits after a failure, the
+  best mode (pure); `ot_capture_open_selected` runs it for both roles. A stereo camera that its
+  sizes do not give away is added there by USB id, never by name.
 - `src/ot_ort.{c,h}` — ONNX Runtime by absolute path (`OrtGetApiBase` only), CPU / Core ML.
 - `src/ot_pack.{c,h}`, `src/ot_json.{c,h}`, `src/ot_sha256.{c,h}`, `src/ot_platform.{c,h}`.
 - `tools/fake_host.{c,h}` — the stand-in runtime host; `tools/fakehost.c` (CTest driver),
   `tools/otr_probe.c` (the dev CLI on a real camera; `--hands`). `tests/unit_tests.c`,
-  `tests/hand_tests.c`.
+  `tests/hand_tests.c`, `tests/camera_tests.c` (a scripted camera backend).
 - `packs/open-tracking-default.models.json`, `scripts/fetch_models.py` (+ `mp_onnx.py`,
   `requirements-convert.txt`), `scripts/check_pack.py`.
 - `include/xrt/` — generated from the runtime's headers by `scripts/neutralize_headers.py` (vendor names dropped, ABI kept; commit in `README.md`). Never edit by hand; CI runs `--check` and `scripts/abi_check.py`.

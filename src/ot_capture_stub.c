@@ -21,6 +21,14 @@ ot_capture_platform_enumerate(struct ot_camera_info *out, uint32_t max)
 }
 
 bool
+ot_capture_platform_read_modes(const struct ot_camera_info *cam, struct ot_camera_modes *out)
+{
+	(void)cam;
+	(void)out;
+	return false;
+}
+
+bool
 ot_capture_platform_open(const struct ot_camera_info *cam,
                          const struct ot_capture_request *req,
                          struct ot_capture **out,

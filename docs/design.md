@@ -278,6 +278,9 @@ binary as the viewer role.
   delays the other.
 - The first opener's mode (size, rate) wins. Both roles read their own settings, so `DEVICE` (and
   `HFOV_DEG`) should match; a different `DEVICE` opens a second camera.
+- With `DEVICE` empty both roles go through one selection (`ot_capture_open_selected`, README
+  *Which camera*) with one memory of what failed, and a camera that is already open wins, so they
+  meet on the same one.
 - Hands could run at a lower rate than the viewer; on Apple Silicon one hand costs about a frame's
   budget on the CPU and half on Core ML (README), so the role runs every frame it gets.
 
@@ -367,7 +370,8 @@ step for it is open). The focal length comes from `HFOV_DEG` × the camera pose'
 
 - Verified (CI + this repository's tests): the 21 → 26 mapping, orientations, radii, the placement
   solve (recovers a known translation to 1 mm; depth scales with the size prior), chirality, side
-  assignment, the display mapping incl. a pitched camera, camera sharing on the file camera, and
+  assignment, the display mapping incl. a pitched camera, camera sharing on the file camera, the
+  camera choice and its fall-through over a scripted backend, and
   end to end through the input ABI on the file camera: a CC0 left-hand photo comes out as the left
   hand only (the mirrored photo as the right), metric size 98–101 mm wrist → middle knuckle, thumb
   on the correct side, -Z along the bones, +Y out of the back of the hand, no pinch, on CPU and
@@ -380,7 +384,8 @@ step for it is open). The focal length comes from `HFOV_DEG` × the camera pose'
 
 - Under the service the two roles run in different processes (§1): either the runtime hosts the
   input provider beside the viewer provider in one satellite, or each role opens its own stream
-  (fine on macOS, a conflict on Windows unless the frame server shares the device).
+  (fine on macOS, a conflict on Windows unless the frame server shares the device; the second role then falls
+  through to the next suitable webcam).
 - A per-user hand-size calibration (`HAND_SCALE`), e.g. from the viewer's calibrated depth when a
   hand touches a known point, or from the shared stereo camera's triangulation (§3, path 1).
 - The display's shared stereo camera (§3, path 1) is consumed since the runtime's input host

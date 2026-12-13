@@ -43,6 +43,7 @@ extern "C" {
 
 #define OT_CAMERA_KEY_MAX 128
 #define OT_CAMERA_NAME_MAX 128
+#define OT_CAMERA_LOCATOR_MAX 1024
 #define OT_CAMERA_MAX 16
 
 //! This OS has a real camera backend (else only the file camera works).
@@ -60,12 +61,24 @@ extern "C" {
 #define OT_CAMERA_PERMISSION_WHERE "System Settings > Privacy & Security > Camera"
 #endif
 
+//! The picture sizes a camera lists, counted by shape (ot_camera_modes_add, ot_camera_choice.h).
+struct ot_camera_modes
+{
+	uint32_t total;          //!< 0 = not read
+	uint32_t wide;           //!< at least 2.5:1: two views side by side
+	uint32_t ordinary_small; //!< narrower than 1.9:1, at or below 1920x1080
+};
+
 struct ot_camera_info
 {
 	char key[OT_CAMERA_KEY_MAX];   //!< stable id (AVCaptureDevice uniqueID; MF symbolic link; "file:<file name>")
-	char locator[1024];            //!< what opens it (the uniqueID; the symbolic link; "file:<path>")
+	char locator[OT_CAMERA_LOCATOR_MAX]; //!< what opens it (the uniqueID; the symbolic link; "file:<path>")
 	char name[OT_CAMERA_NAME_MAX]; //!< human name
 	bool builtin;                  //!< the machine's own camera
+	bool phone;                    //!< a paired phone or tablet (macOS Continuity Camera, Desk View)
+	bool open;                     //!< this process has a stream on it (the other role's)
+	uint16_t vid, pid;             //!< USB id, 0 when unknown
+	struct ot_camera_modes modes;
 };
 
 //! The OS camera permission for this process (macOS TCC; Windows privacy switches; Linux always AUTHORIZED).
@@ -79,7 +92,7 @@ enum ot_camera_auth
 
 struct ot_capture_request
 {
-	uint32_t width, height, fps; //!< the best mode at or below this is chosen
+	uint32_t width, height, fps; //!< the best mode at or below this is chosen, else the smallest
 };
 
 struct ot_frame
@@ -109,12 +122,16 @@ uint32_t
 ot_capture_enumerate(struct ot_camera_info *out, uint32_t max);
 
 /*!
- * Which device @p sel names: NULL / "" = the built-in camera, else the first;
- * all digits = that index; "file:<path>" = the file camera (exists?);
- * anything else = the first whose name contains it (case-insensitive).
+ * Which device @p sel names: NULL / "" = the automatic choice
+ * (ot_camera_choice.h); all digits = that index; "file:<path>" = the file
+ * camera (exists?); anything else = the first whose name contains it
+ * (case-insensitive). False with the reason in @p why (may be NULL).
+ *
+ * Opens nothing, so on Windows a camera whose sizes were never read may be
+ * named here and passed over by ot_capture_open_selected.
  */
 bool
-ot_capture_resolve(const char *sel, struct ot_camera_info *out);
+ot_capture_resolve(const char *sel, struct ot_camera_info *out, char *why, size_t why_size);
 
 enum ot_camera_auth
 ot_capture_authorization(void);
@@ -137,6 +154,40 @@ ot_capture_open(const struct ot_camera_info *cam,
                 struct ot_capture **out,
                 char *err,
                 size_t err_size);
+
+/*!
+ * Choose and open the camera for @p sel: what both roles use. When the first
+ * choice does not open, the next suitable one is tried; a camera that failed
+ * is left alone for a growing time (ot_camera_choice.h). Call it again every
+ * couple of seconds while it returns false: the list of cameras is read each
+ * time, so a camera that is plugged in is tried at once.
+ *
+ * On Windows the sizes of a camera that is not known yet are read once per
+ * connection, which opens the device without starting it.
+ *
+ * @p text gets one line: the camera used and the ones skipped with the reason,
+ * or why none opened. The same situation gives the same text: log it only when
+ * it changes. @p cancel is checked between cameras.
+ */
+bool
+ot_capture_open_selected(const char *sel,
+                         const struct ot_capture_request *req,
+                         volatile bool *cancel,
+                         struct ot_camera_info *cam,
+                         struct ot_capture **out,
+                         char *text,
+                         size_t text_size);
+
+//! With DEVICE empty, a camera that sends no picture for this long is given up for the next one.
+#define OT_CAMERA_FIRST_FRAME_NS (10LL * 1000000000LL)
+
+/*!
+ * An opened camera stopped (or never sent a picture: @p worked_ns = 0): it
+ * waits before it is opened again, so the next ot_capture_open_selected tries
+ * another one. Close the stream first.
+ */
+void
+ot_capture_note_lost(const struct ot_camera_info *cam, int64_t worked_ns);
 
 //! The mode actually opened.
 void
