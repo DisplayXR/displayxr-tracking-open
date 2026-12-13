@@ -226,6 +226,15 @@ test_choice(void)
 	check(pick("", &unread, NULL) == 0, "  but is not lost");
 	check(pick("", &unread, &e) == 0, "  and goes before a stereo camera, which is never chosen");
 
+	struct fake_cam phone = camera("Somebody's iPhone Camera", 0, 0, false, k_webcam_sizes, COUNT(k_webcam_sizes));
+	phone.info.phone = true;
+	check(pick("", &phone, &w) == 1 && pick("", &w, &phone) == 0, "a paired phone is skipped for a webcam");
+	check(pick("", &phone, NULL) == -1, "  and never chosen, also when it is the only camera");
+	check(pick("iphone", &phone, &w) == 0 && pick("0", &phone, &w) == 0, "  but DEVICE selects it");
+	struct fake_cam named = phone;
+	named.info.phone = false;
+	check(pick("", &named, &w) == 0, "  the system's property decides, not the name");
+
 	check(pick("spatiallabs", &e, &w) == 0, "DEVICE by name: the stereo camera, because the user says so");
 	check(pick("0", &e, &w) == 0, "DEVICE by index: the same");
 	check(pick("3D", &w, &sbs2) == 1, "DEVICE names a camera with side-by-side sizes: honoured");
@@ -326,6 +335,25 @@ test_open(void)
 	w.opens = 0;
 	check(strcmp(attempt("", 0, &cap, text, sizeof(text)), "USB Webcam") == 0 && own.opens == 1 && w.opens == 1,
 	      "the built-in camera is in use: the next one opens: %s", text);
+
+	// Everything else fails: a paired phone stays asleep, unless DEVICE names it.
+	struct fake_cam phone = camera("Somebody's iPhone Camera", 0, 0, false, k_webcam_sizes, COUNT(k_webcam_sizes));
+	phone.info.phone = true;
+	struct fake_cam broken = camera("Broken Camera", 0x2222, 2, true, k_webcam_sizes, COUNT(k_webcam_sizes));
+	broken.open_error = "it did not start";
+	struct ot_capture *pcap = NULL;
+	plug(&broken, &phone, NULL);
+	none = true;
+	for (int64_t t = 0; t < 300; t += 2) {
+		none = none && attempt("", t * SEC, &pcap, text, sizeof(text))[0] == '\0';
+	}
+	check(none && broken.opens > 1 && phone.opens == 0 && phone.reads == 0,
+	      "the webcam fails: the paired phone is never opened: %s", text);
+	check(strcmp(attempt("iPhone", 0, &pcap, text, sizeof(text)), "Somebody's iPhone Camera") == 0 &&
+	          phone.opens == 1,
+	      "  DEVICE opens it: %s", text);
+	ot_capture_close(pcap);
+	plug(&w, &own, &e);
 
 	// The second role joins the camera that is open, although the built-in one is free by now.
 	own.open_error = NULL;

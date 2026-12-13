@@ -39,6 +39,8 @@ With `DEVICE` empty both roles choose with the same rule (`src/ot_camera_choice.
 1. **A stereo camera is skipped** (such as a USB stereo camera that puts both eyes in one picture:
    the tracker would see two faces, or one squeezed). It is recognised by its USB id, or because
    *every* size it lists is at least 2.5 times as wide as high.
+   **A paired iPhone or iPad is skipped too** (macOS Continuity Camera, Desk View): tracking never
+   wakes somebody's phone unless `DEVICE` names it.
 2. **An uncertain camera goes last**: one that lists no ordinary size at or below 1920×1080 (a
    squeezed stereo picture has an ordinary shape, but a webcam always offers a small size too), or
    whose sizes cannot be read. It is used only when nothing better opens.
@@ -50,7 +52,7 @@ hold it), the next one is tried at once, and the failed one is left alone for 2 
 30 s. The list of cameras is read every 2 s while none is open, so a camera that is plugged in is
 tried at once. A camera that works is kept, also when a better one appears.
 
-`DEVICE` set to anything is always honoured, also for a stereo camera. The log names the camera
+`DEVICE` set to anything is always honoured, also for a stereo camera or a paired phone. The log names the camera
 used and every one skipped or failed, with the reason, once per change.
 
 Windows: the built-in camera is the one Windows places in the computer's own device container
@@ -314,7 +316,7 @@ ctest --test-dir build --output-on-failure
 | `unit-roi` | the ROI affine, the letterbox, ROI rotation from the eye corners, the sampler (BGRA = RGB, mirroring, padding) | no |
 | `unit-decode` | anchors, box / keypoint decoding, sigmoid, NMS, ROI from a detection | no |
 | `unit-viewer` | display = T + R·p, the iris scale on the display eyes but not on the raw camera block, a pitched camera, loss | no |
-| `unit-camera-choice`, `unit-camera-mode` | which camera is chosen from a list (stereo cameras skipped, uncertain ones last, built-in first, `DEVICE` honoured), which mode of a camera | no |
+| `unit-camera-choice`, `unit-camera-mode` | which camera is chosen from a list (stereo cameras and paired phones skipped, uncertain ones last, built-in first, `DEVICE` honoured), which mode of a camera | no |
 | `unit-camera-open` | the same selection over a scripted backend: the next camera when one fails, the growing waits, plug and unplug, two roles on one camera, a tracker camera never opened | no |
 | `unit-pack` | manifest parsing (and refusals); the repository's pack | no |
 | `negotiate`, `decline-*` | ABI gate, declared settings; probe declines cleanly (ENABLE=0, no models, no camera) | no |

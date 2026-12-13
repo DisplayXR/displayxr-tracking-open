@@ -87,6 +87,10 @@ ot_camera_classify(const struct ot_camera_info *cam, const char **why)
 	if (why == NULL) {
 		why = &dummy;
 	}
+	if (cam->phone) {
+		*why = "a paired iPhone or iPad (Continuity Camera or Desk View)";
+		return OT_CAMERA_SKIP;
+	}
 	for (size_t i = 0; i < sizeof(k_stereo_vid_pid) / sizeof(k_stereo_vid_pid[0]); i++) {
 		if (cam->vid == k_stereo_vid_pid[i][0] && cam->pid == k_stereo_vid_pid[i][1]) {
 			*why = "a stereo camera (known USB id)";

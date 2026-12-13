@@ -75,6 +75,7 @@ struct ot_camera_info
 	char locator[OT_CAMERA_LOCATOR_MAX]; //!< what opens it (the uniqueID; the symbolic link; "file:<path>")
 	char name[OT_CAMERA_NAME_MAX]; //!< human name
 	bool builtin;                  //!< the machine's own camera
+	bool phone;                    //!< a paired phone or tablet (macOS Continuity Camera, Desk View)
 	bool open;                     //!< this process has a stream on it (the other role's)
 	uint16_t vid, pid;             //!< USB id, 0 when unknown
 	struct ot_camera_modes modes;

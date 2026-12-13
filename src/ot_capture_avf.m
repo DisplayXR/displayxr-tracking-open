@@ -64,6 +64,25 @@ video_devices(void)
 	return ds.devices;
 }
 
+/*!
+ * A paired iPhone or iPad. The property decides: without the app's opt-in
+ * (NSCameraUseContinuityCameraDeviceType) macOS gives such a camera the
+ * built-in wide-angle device type. macOS 12 and older have no such camera.
+ */
+static bool
+is_phone(AVCaptureDevice *d)
+{
+	if (@available(macOS 14.0, *)) {
+		if ([d.deviceType isEqualToString:AVCaptureDeviceTypeContinuityCamera]) {
+			return true;
+		}
+	}
+	if (@available(macOS 13.0, *)) {
+		return d.isContinuityCamera || [d.deviceType isEqualToString:AVCaptureDeviceTypeDeskViewCamera];
+	}
+	return false;
+}
+
 uint32_t
 ot_capture_platform_enumerate(struct ot_camera_info *out, uint32_t max)
 {
@@ -77,7 +96,8 @@ ot_capture_platform_enumerate(struct ot_camera_info *out, uint32_t max)
 			ot_copy_str(out[n].key, sizeof(out[n].key), d.uniqueID.UTF8String);
 			ot_copy_str(out[n].locator, sizeof(out[n].locator), d.uniqueID.UTF8String);
 			ot_copy_str(out[n].name, sizeof(out[n].name), d.localizedName.UTF8String);
-			out[n].builtin = [d.deviceType isEqualToString:AVCaptureDeviceTypeBuiltInWideAngleCamera];
+			out[n].phone = is_phone(d);
+			out[n].builtin = !out[n].phone && [d.deviceType isEqualToString:AVCaptureDeviceTypeBuiltInWideAngleCamera];
 			(void)ot_parse_mac_vid_pid(d.modelID.UTF8String, d.uniqueID.UTF8String, &out[n].vid, &out[n].pid);
 			for (AVCaptureDeviceFormat *f in d.formats) { // the list is known without opening the device
 				const CMVideoDimensions dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription);

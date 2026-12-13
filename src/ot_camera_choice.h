@@ -12,6 +12,8 @@
  *    would see two faces, or one squeezed). Either a known USB id, or EVERY
  *    size it lists is at least 2.5 times as wide as high: two 5:4, 4:3, 16:10
  *    or 16:9 views side by side. No single-view webcam offers only such sizes.
+ *    Also a paired iPhone or iPad (macOS Continuity Camera, Desk View): using
+ *    it wakes somebody's phone, which only the user may ask for.
  *  - LAST: it may be a stereo camera, or its sizes could not be read. It lists
  *    no ordinary size (narrower than 1.9:1) at or below 1920x1080: a stereo
  *    camera with each eye squeezed to half width has an ordinary shape, so
@@ -51,7 +53,7 @@ enum ot_camera_class
 {
 	OT_CAMERA_SUITABLE = 0,
 	OT_CAMERA_LAST, //!< uncertain: only when nothing better opens
-	OT_CAMERA_SKIP, //!< a stereo camera: never automatically
+	OT_CAMERA_SKIP, //!< a stereo camera or a paired phone: never automatically
 };
 
 //! Count one listed picture size.
