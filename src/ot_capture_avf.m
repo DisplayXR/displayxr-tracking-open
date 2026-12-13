@@ -12,7 +12,8 @@
  *   in-process runtime, `displayxr-tracking-host` under the service (which
  *   needs its own NSCameraUsageDescription).
  * - Mode: the device format with the largest area at or below the request,
- *   then the highest frame rate at or below the requested one. 32BGRA output
+ *   then the highest frame rate at or below the requested one; a camera with
+ *   none gives its smallest (ot_camera_mode_better). 32BGRA output
  *   (the conversion to RGB happens in the crop sampler), late frames dropped.
  * - Mirroring: forced off on the connection, so the frames are the sensor's
  *   own view (the user's right on the image's left), which is what the
@@ -34,6 +35,7 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 
+#include "ot_camera_choice.h"
 #include "ot_capture_impl.h"
 #include "ot_platform.h"
 
@@ -76,10 +78,23 @@ ot_capture_platform_enumerate(struct ot_camera_info *out, uint32_t max)
 			ot_copy_str(out[n].locator, sizeof(out[n].locator), d.uniqueID.UTF8String);
 			ot_copy_str(out[n].name, sizeof(out[n].name), d.localizedName.UTF8String);
 			out[n].builtin = [d.deviceType isEqualToString:AVCaptureDeviceTypeBuiltInWideAngleCamera];
+			(void)ot_parse_mac_vid_pid(d.modelID.UTF8String, d.uniqueID.UTF8String, &out[n].vid, &out[n].pid);
+			for (AVCaptureDeviceFormat *f in d.formats) { // the list is known without opening the device
+				const CMVideoDimensions dim = CMVideoFormatDescriptionGetDimensions(f.formatDescription);
+				ot_camera_modes_add(&out[n].modes, (uint32_t)dim.width, (uint32_t)dim.height);
+			}
 			n++;
 		}
 		return n;
 	}
+}
+
+bool
+ot_capture_platform_read_modes(const struct ot_camera_info *cam, struct ot_camera_modes *out)
+{
+	(void)cam;
+	(void)out;
+	return false; // the enumeration has them
 }
 
 static enum ot_camera_auth
@@ -230,36 +245,35 @@ avf_close(struct ot_capture *c)
 
 static const struct ot_capture_ops g_avf_ops = {avf_close};
 
-//! The best format at or below the request, and its best rate at or below the requested one.
+//! The best format for the request (ot_camera_mode_better) and the rate to run it at.
 static AVCaptureDeviceFormat *
 pick_format(AVCaptureDevice *dev, const struct ot_capture_request *req, double *out_fps)
 {
 	AVCaptureDeviceFormat *best = nil;
-	int64_t best_area = -1;
-	double best_rate = 0;
+	struct ot_camera_mode best_mode = {0, 0, 0.0};
 	for (AVCaptureDeviceFormat *f in dev.formats) {
-		CMVideoDimensions d = CMVideoFormatDescriptionGetDimensions(f.formatDescription);
-		if ((uint32_t)d.width > req->width || (uint32_t)d.height > req->height) {
-			continue;
-		}
-		double rate = 0;
+		const CMVideoDimensions d = CMVideoFormatDescriptionGetDimensions(f.formatDescription);
+		double rate = 0, lowest = 0;
 		for (AVFrameRateRange *r in f.videoSupportedFrameRateRanges) {
-			double cand = r.maxFrameRate < (double)req->fps ? r.maxFrameRate : (double)req->fps;
+			const double cand = r.maxFrameRate < (double)req->fps ? r.maxFrameRate : (double)req->fps;
 			if (cand >= r.minFrameRate && cand > rate) {
 				rate = cand;
 			}
+			if (lowest <= 0 || r.minFrameRate < lowest) {
+				lowest = r.minFrameRate;
+			}
 		}
-		if (rate <= 0) {
+		// A format that only runs faster than asked is a last resort, at its lowest rate.
+		const struct ot_camera_mode m = {(uint32_t)d.width, (uint32_t)d.height, rate > 0 ? rate : lowest};
+		if (m.width == 0 || m.height == 0 || m.fps <= 0) {
 			continue;
 		}
-		const int64_t area = (int64_t)d.width * d.height;
-		if (area > best_area || (area == best_area && rate > best_rate)) {
+		if (best == nil || ot_camera_mode_better(&m, &best_mode, req)) {
 			best = f;
-			best_area = area;
-			best_rate = rate;
+			best_mode = m;
 		}
 	}
-	*out_fps = best_rate;
+	*out_fps = best_mode.fps;
 	return best;
 }
 

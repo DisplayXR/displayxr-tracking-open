@@ -108,8 +108,8 @@ static const struct xrt_component_setting_desc g_descs[] = {
     {"SHARED_DETECT_MIN", XRT_COMPONENT_SETTING_TYPE_FLOAT, "0.3",
      "shared camera: palm detector threshold on its grey frames (lower than DETECT_MIN; landmark presence confirms)"},
     {"DEVICE", XRT_COMPONENT_SETTING_TYPE_STRING, "",
-     "camera: empty = the built-in camera (else the first), an index, or a substring of the name. Use the viewer "
-     "role's value: one device, one stream for both roles"},
+     "camera: empty = automatic (the built-in camera, else the first webcam; a stereo camera is skipped), an index, or "
+     "a substring of the name. Use the viewer role's value: one device, one stream for both roles"},
     {"WIDTH", XRT_COMPONENT_SETTING_TYPE_INT, "1280", "capture width (when this role opens the camera first)"},
     {"HEIGHT", XRT_COMPONENT_SETTING_TYPE_INT, "720", "capture height (when this role opens the camera first)"},
     {"FPS", XRT_COMPONENT_SETTING_TYPE_INT, "30", "capture rate (when this role opens the camera first)"},
@@ -398,6 +398,9 @@ state_name(enum oth_state s)
 //! Joints older than this (relative to the locate's clock) are reported inactive.
 #define OTH_STALE_NS (300LL * 1000000LL)
 
+//! A state's detail may list every connected camera with a reason.
+#define OTH_DETAIL_MAX 900
+
 struct oth_hub
 {
 	ot_mutex lock; //!< guards everything below
@@ -412,7 +415,7 @@ struct oth_hub
 	int64_t last_demand_ns;
 	int64_t retry_after_ns;
 	enum oth_state state;
-	char detail[256];
+	char detail[OTH_DETAIL_MAX];
 	char camera_name[OT_CAMERA_NAME_MAX];
 	char camera_key[OT_CAMERA_KEY_MAX];
 	char ep_used[64];
@@ -480,7 +483,7 @@ hub_init(void)
 static void
 set_state(enum oth_state s, const char *fmt, ...)
 {
-	char d[256] = "";
+	char d[OTH_DETAIL_MAX] = "";
 	if (fmt != NULL) {
 		va_list ap;
 		va_start(ap, fmt);
@@ -751,13 +754,16 @@ struct oth_source
 	struct ot_capture *cap;
 	struct ot_camera_info cam;
 	bool permission_checked;
+	int64_t first_frame_ns;             //!< 0 = opened, no frame yet
+	char choice[OTH_DETAIL_MAX];        //!< which camera was chosen, which were not and why
+	char logged_choice[OTH_DETAIL_MAX]; //!< the last one logged: one line per change
 	// Shared stereo camera.
 	struct ot_shcam *sh;
 	struct ot_shcam_info sh_info;
 	bool stereo;                 //!< the pair has a baseline and STEREO=1
 	bool have_generation;        //!< calibration_generation below is the one opened with
 	uint32_t generation;         //!< calibration generation of the stream
-	int64_t opened_ns;           //!< when the shared stream opened (the "no frames yet" clock)
+	int64_t opened_ns;           //!< when the stream opened (the "no frames yet" clock)
 	int64_t last_frame_ns;       //!< newest shared frame (arrival)
 	float eye_offset[3];         //!< camera frame: the left eye relative to the pair's centre (the pose's origin)
 	char key[OT_CAMERA_KEY_MAX]; //!< what get_camera_pose is asked about
@@ -880,11 +886,10 @@ open_webcam(const struct oth_config *c, struct oth_source *s, char *err, size_t 
 		snprintf(err, err_size, "SOURCE=shared: waiting for the display's shared camera");
 		return false;
 	}
-	if (!ot_capture_resolve(c->device, &s->cam)) {
-		snprintf(err, err_size, "no camera matches DEVICE='%s'", c->device);
-		return false;
-	}
-	if (strncmp(s->cam.key, "file:", 5) != 0 && !s->permission_checked) {
+	if (strncmp(c->device, "file:", 5) != 0 && !s->permission_checked) {
+		if (!ot_capture_resolve(c->device, &s->cam, err, err_size)) {
+			return false; // do not ask for a permission that nothing needs
+		}
 		enum ot_camera_auth auth = ot_capture_authorization();
 		if (auth == OT_CAMERA_NOT_DETERMINED) {
 			set_state(OTH_STATE_STARTING, "waiting for the camera permission prompt");
@@ -901,10 +906,13 @@ open_webcam(const struct oth_config *c, struct oth_source *s, char *err, size_t 
 		}
 		s->permission_checked = true;
 	}
-	if (!ot_capture_open(&s->cam, &c->req, &s->cap, err, err_size)) {
+	if (!ot_capture_open_selected(c->device, &c->req, &g_h.stop, &s->cam, &s->cap, s->choice, sizeof(s->choice))) {
+		ot_copy_str(err, err_size, s->choice);
 		return false;
 	}
 	s->kind = OTH_SRC_WEBCAM;
+	s->opened_ns = ot_monotonic_ns();
+	s->first_frame_ns = 0;
 	s->stereo = false;
 	memset(s->eye_offset, 0, sizeof(s->eye_offset));
 	ot_copy_str(s->key, sizeof(s->key), s->cam.key);
@@ -945,9 +953,7 @@ adopt_source(const struct oth_config *c,
 		uint32_t w, h;
 		float fps;
 		ot_capture_mode(src->cap, &w, &h, &fps);
-		(void)ot_intrinsics_from_hfov(w, h, c->hfov_deg, k);
-		set_state(OTH_STATE_RUNNING, "%s, %ux%u @ %.0f fps, HFOV %.0f deg (f = %.0f px)", src->name, w, h,
-		          (double)fps, (double)c->hfov_deg, (double)k->f);
+		(void)ot_intrinsics_from_hfov(w, h, c->hfov_deg, k); // RUNNING with its first frame
 	} else {
 		*k = src->sh_info.k;
 		if (!(k->f > 0.0f)) {
@@ -1046,7 +1052,7 @@ worker(void *arg)
 	memset(&src, 0, sizeof(src));
 	struct ot_frame_buffer fb;
 	memset(&fb, 0, sizeof(fb));
-	char err[512];
+	char err[OTH_DETAIL_MAX];
 	bool failed = true;
 	struct ot_cam_pose pose_raw, pose;
 	memset(&pose_raw, 0, sizeof(pose_raw));
@@ -1095,12 +1101,16 @@ worker(void *arg)
 					failed = true;
 					break;
 				}
+				if (g_h.stop) {
+					break;
+				}
 				set_state(OTH_STATE_NO_CAMERA, "%s", err);
 				if (wait_or_stop(&c, 2000)) {
 					break;
 				}
 				continue;
 			}
+			fb.frame.seq = 0; // a new stream counts from 1 again
 			adopt_source(&c, &src, &k, &pose_raw, &pose, tracker, &hands);
 			c.hands.hand_scale = user_scale; // a new camera: the stereo factor starts over from the prior
 			last_pose_read = ot_monotonic_ns();
@@ -1127,11 +1137,32 @@ worker(void *arg)
 		int64_t capture_ns = 0;
 		if (src.kind == OTH_SRC_WEBCAM) {
 			if (!ot_capture_take(src.cap, &fb, 500)) {
-				if (ot_capture_lost(src.cap)) {
+				const int64_t t = ot_monotonic_ns();
+				const bool silent = src.first_frame_ns == 0 && c.device[0] == '\0' &&
+				                    t - src.opened_ns > OT_CAMERA_FIRST_FRAME_NS;
+				if (ot_capture_lost(src.cap) || silent) {
 					close_source(&src);
-					set_state(OTH_STATE_NO_CAMERA, "the camera went away");
+					ot_capture_note_lost(&src.cam,
+					                     src.first_frame_ns != 0 ? t - src.first_frame_ns : 0);
+					if (src.first_frame_ns != 0) {
+						set_state(OTH_STATE_NO_CAMERA, "the camera went away");
+					}
 				}
 				continue;
+			}
+			if (src.first_frame_ns == 0) {
+				// Announced on the first frame: a camera another application holds may open and send
+				// nothing.
+				src.first_frame_ns = ot_monotonic_ns();
+				if (strcmp(src.choice, src.logged_choice) != 0) {
+					ot_copy_str(src.logged_choice, sizeof(src.logged_choice), src.choice);
+					log_line("camera: %s", src.choice);
+				}
+				uint32_t w, h;
+				float fps;
+				ot_capture_mode(src.cap, &w, &h, &fps);
+				set_state(OTH_STATE_RUNNING, "%s, %ux%u @ %.0f fps, HFOV %.0f deg (f = %.0f px)",
+				          src.name, w, h, (double)fps, (double)c.hfov_deg, (double)k.f);
 			}
 			fb.frame.image.mirrored = c.mirror;
 			if (fb.frame.image.width != k.width || fb.frame.image.height != k.height) {
@@ -1893,10 +1924,11 @@ oth_probe(struct xrt_input_plugin_instance **out_inst)
 	memset(&cam, 0, sizeof(cam));
 	bool webcam = false;
 	const char *webcam_why = "SOURCE=shared";
+	char why[OTH_DETAIL_MAX];
 	if (c.source != OTH_SOURCE_SHARED) {
-		webcam = ot_capture_resolve(c.device, &cam);
+		webcam = ot_capture_resolve(c.device, &cam, why, sizeof(why));
 #if OT_HAVE_CAMERA_BACKEND
-		webcam_why = c.device[0] != '\0' ? "no camera matches DEVICE" : "no camera";
+		webcam_why = why;
 #else
 		webcam_why = "no webcam backend on this OS yet (only DEVICE=file:<ppm> for tests)";
 #endif

@@ -6,10 +6,11 @@
  */
 
 #include "ot_capture_impl.h"
+#include "ot_camera_choice.h"
 #include "ot_camera_refusal.h"
 #include "ot_platform.h"
 
-#include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -185,56 +186,56 @@ ot_capture_enumerate(struct ot_camera_info *out, uint32_t max)
 	return enumerate_allowed(out, max);
 }
 
-static bool
-all_digits(const char *s)
+/*
+ * The choice (ot_camera_choice.h), one memory for both roles.
+ */
+
+static ot_mutex g_memory_lock = OT_MUTEX_INITIALIZER;
+static struct ot_camera_memory g_memory;
+
+//! The cameras present, with what is remembered of their sizes.
+static uint32_t
+list_cameras(struct ot_camera_info cams[OT_CAMERA_MAX])
 {
-	if (*s == '\0') {
-		return false;
-	}
-	for (; *s != '\0'; s++) {
-		if (!isdigit((unsigned char)*s)) {
-			return false;
+	const uint32_t n = enumerate_allowed(cams, OT_CAMERA_MAX);
+	ot_lock(&g_memory_lock);
+	ot_camera_memory_sync(&g_memory, cams, n);
+	for (uint32_t i = 0; i < n; i++) {
+		const struct ot_camera_record *rec = ot_camera_memory_find(&g_memory, cams[i].locator);
+		if (rec != NULL && cams[i].modes.total == 0) {
+			cams[i].modes = rec->modes;
 		}
 	}
-	return true;
+	ot_unlock(&g_memory_lock);
+	return n;
 }
 
 bool
-ot_capture_resolve(const char *sel, struct ot_camera_info *out)
+ot_capture_resolve(const char *sel, struct ot_camera_info *out, char *why, size_t why_size)
 {
+	if (why != NULL && why_size > 0) {
+		why[0] = '\0';
+	}
 	if (sel != NULL && strncmp(sel, "file:", 5) == 0) {
-		return ot_capture_file_resolve(sel + 5, out);
+		if (ot_capture_file_resolve(sel + 5, out)) {
+			return true;
+		}
+		if (why != NULL) {
+			snprintf(why, why_size, "no camera matches DEVICE='%s'", sel);
+		}
+		return false;
 	}
 	struct ot_camera_info cams[OT_CAMERA_MAX];
-	const uint32_t n = enumerate_allowed(cams, OT_CAMERA_MAX);
-	if (n == 0) {
-		return false;
-	}
-	if (sel == NULL || sel[0] == '\0') {
-		for (uint32_t i = 0; i < n; i++) {
-			if (cams[i].builtin) {
-				*out = cams[i];
-				return true;
-			}
-		}
-		*out = cams[0];
-		return true;
-	}
-	if (all_digits(sel)) {
-		const long idx = strtol(sel, NULL, 10);
-		if (idx >= 0 && (uint32_t)idx < n) {
-			*out = cams[idx];
-			return true;
+	const uint32_t n = list_cameras(cams);
+	const int i = ot_camera_choose(sel, cams, n, NULL, 0);
+	if (i < 0) {
+		if (why != NULL) {
+			ot_camera_describe(sel, cams, n, NULL, -1, why, why_size);
 		}
 		return false;
 	}
-	for (uint32_t i = 0; i < n; i++) {
-		if (ot_contains_ci(cams[i].name, sel) || strcmp(cams[i].key, sel) == 0) {
-			*out = cams[i];
-			return true;
-		}
-	}
-	return false;
+	*out = cams[i];
+	return true;
 }
 
 enum ot_camera_auth
@@ -282,6 +283,151 @@ ot_capture_open(const struct ot_camera_info *cam,
 	}
 	ot_unlock(&g_shared_lock);
 	return ok;
+}
+
+//! Which of @p cams this process streams from (the other role's camera).
+static void
+mark_open(struct ot_camera_info *cams, uint32_t n)
+{
+	ot_lock(&g_shared_lock);
+	for (const struct ot_capture *c = g_shared; c != NULL; c = c->next_shared) {
+		for (uint32_t i = 0; i < n; i++) {
+			if (strcmp(c->locator, cams[i].locator) == 0 && !ot_mailbox_lost(c->mb)) {
+				cams[i].open = true;
+			}
+		}
+	}
+	ot_unlock(&g_shared_lock);
+}
+
+//! The sizes of the cameras the choice needs them for: once per connection, never of a known stereo camera.
+static void
+read_missing_modes(struct ot_camera_info *cams, uint32_t n, volatile bool *cancel, int64_t now_ns)
+{
+	for (uint32_t i = 0; i < n; i++) {
+		if (cancel != NULL && *cancel) {
+			return;
+		}
+		if (cams[i].modes.total != 0 || cams[i].open || ot_camera_classify(&cams[i], NULL) == OT_CAMERA_SKIP) {
+			continue;
+		}
+		ot_lock(&g_memory_lock);
+		struct ot_camera_record *rec = ot_camera_memory_find(&g_memory, cams[i].locator);
+		const bool due = rec != NULL && now_ns >= rec->modes_retry_ns;
+		ot_unlock(&g_memory_lock);
+		if (!due) {
+			continue;
+		}
+		struct ot_camera_modes m;
+		memset(&m, 0, sizeof(m));
+		if (!ot_capture_platform_read_modes(&cams[i], &m)) {
+			memset(&m, 0, sizeof(m));
+		}
+		cams[i].modes = m;
+		ot_lock(&g_memory_lock);
+		rec = ot_camera_memory_find(&g_memory, cams[i].locator);
+		if (rec != NULL) {
+			rec->modes = m;
+			rec->modes_retry_ns = now_ns + OT_CAMERA_MODES_RETRY_NS;
+		}
+		ot_unlock(&g_memory_lock);
+	}
+}
+
+// One role chooses at a time: the other then sees what opened and what failed. Taken before the two locks above.
+static ot_mutex g_select_lock = OT_MUTEX_INITIALIZER;
+
+bool
+ot_capture_open_selected_at(const char *sel,
+                            const struct ot_capture_request *req,
+                            volatile bool *cancel,
+                            struct ot_camera_info *cam,
+                            struct ot_capture **out,
+                            char *text,
+                            size_t text_size,
+                            int64_t now_ns)
+{
+	*out = NULL;
+	if (sel != NULL && strncmp(sel, "file:", 5) == 0) {
+		if (!ot_capture_resolve(sel, cam, text, text_size) ||
+		    !ot_capture_open(cam, req, out, text, text_size)) {
+			return false;
+		}
+		snprintf(text, text_size, "using %s", cam->name);
+		return true;
+	}
+	const bool automatic = sel == NULL || sel[0] == '\0';
+	struct ot_camera_info cams[OT_CAMERA_MAX];
+	int i = -1;
+	ot_lock(&g_select_lock);
+	const uint32_t n = list_cameras(cams);
+	mark_open(cams, n);
+	if (automatic) {
+		read_missing_modes(cams, n, cancel, now_ns);
+	}
+	for (;;) {
+		ot_lock(&g_memory_lock);
+		i = cancel != NULL && *cancel ? -1 : ot_camera_choose(sel, cams, n, &g_memory, now_ns);
+		ot_unlock(&g_memory_lock);
+		if (i < 0) {
+			break;
+		}
+		char err[256] = "";
+		const bool ok = ot_capture_open(&cams[i], req, out, err, sizeof(err));
+		ot_lock(&g_memory_lock);
+		struct ot_camera_record *rec = ot_camera_memory_find(&g_memory, cams[i].locator);
+		if (rec != NULL && ok) {
+			ot_camera_record_opened(rec);
+		} else if (rec != NULL) {
+			ot_camera_record_failed(rec, err, 0, now_ns); // not chosen again in this loop
+		}
+		ot_unlock(&g_memory_lock);
+		if (ok) {
+			*cam = cams[i];
+			break;
+		}
+		if (rec == NULL) {
+			i = -1;
+			break;
+		}
+	}
+	ot_lock(&g_memory_lock);
+	ot_camera_describe(sel, cams, n, &g_memory, i, text, text_size);
+	ot_unlock(&g_memory_lock);
+	ot_unlock(&g_select_lock);
+	return i >= 0;
+}
+
+bool
+ot_capture_open_selected(const char *sel,
+                         const struct ot_capture_request *req,
+                         volatile bool *cancel,
+                         struct ot_camera_info *cam,
+                         struct ot_capture **out,
+                         char *text,
+                         size_t text_size)
+{
+	return ot_capture_open_selected_at(sel, req, cancel, cam, out, text, text_size, ot_monotonic_ns());
+}
+
+void
+ot_capture_note_lost_at(const struct ot_camera_info *cam, int64_t worked_ns, int64_t now_ns)
+{
+	ot_lock(&g_memory_lock);
+	struct ot_camera_record *rec = ot_camera_memory_find(&g_memory, cam->locator);
+	if (rec != NULL) {
+		ot_camera_record_failed(rec,
+		                        worked_ns > 0 ? "it stopped sending pictures"
+		                                      : "it sent no picture (another application may be using it)",
+		                        worked_ns, now_ns);
+	}
+	ot_unlock(&g_memory_lock);
+}
+
+void
+ot_capture_note_lost(const struct ot_camera_info *cam, int64_t worked_ns)
+{
+	ot_capture_note_lost_at(cam, worked_ns, ot_monotonic_ns());
 }
 
 void

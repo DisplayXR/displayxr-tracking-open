@@ -7,15 +7,21 @@
  * What each call touches:
  *  - enumerate: MFEnumDeviceSources (video capture category) only. The
  *    IMFActivate objects are read for their friendly name and symbolic link,
- *    then released; nothing is activated, no camera opens.
+ *    then released; nothing is activated, no camera opens. The USB id comes
+ *    from the link; whether the camera is the computer's own from the PnP
+ *    manager (is_builtin).
+ *  - read_modes: the device source's presentation descriptor, then shutdown.
+ *    The device opens but never streams. Asked once per connection, and never
+ *    for a known stereo camera (ot_camera_choice.h).
  *  - authorization: the user's camera privacy switches (Settings > Privacy &
  *    security > Camera), read from the registry; nothing opens.
  *  - open: the device source + an ASYNC source reader with advanced video
  *    processing, which decodes (MJPEG) and converts to 32-bit BGRX for us. The
  *    native mode is the best one at or below the request (largest area, then
- *    the highest frame rate). Streaming starts with the first ReadSample; the
- *    reader's callback (a Media Foundation work-queue thread) copies each frame
- *    into the latest-wins mailbox and asks for the next one.
+ *    the highest frame rate), else the camera's smallest. Streaming starts
+ *    with the first ReadSample; the reader's callback (a Media Foundation
+ *    work-queue thread) copies each frame into the latest-wins mailbox and
+ *    asks for the next one.
  *  - close: stop asking, flush (waits for the outstanding read), release the
  *    reader and shut the source down: the camera and its in-use indicator turn
  *    off.
@@ -33,6 +39,8 @@
  * apartment (Media Foundation's capture objects are free-threaded).
  */
 
+#include "ot_camera_choice.h"
+#include "ot_camera_refusal.h"
 #include "ot_capture_impl.h"
 #include "ot_platform.h"
 
@@ -40,6 +48,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <devpropdef.h>
+#include <cfgmgr32.h>
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
@@ -177,6 +187,42 @@ free_devices(IMFActivate **devs, UINT32 n)
 		safe_release(devs[i]);
 	}
 	CoTaskMemFree(devs);
+}
+
+// devpkey.h, spelled out: that header only defines its keys in a file that includes initguid.h.
+const DEVPROPKEY k_device_instance_id = {{0x78c34fc8, 0x104a, 0x4aca, {0x9e, 0xa4, 0x52, 0x4d, 0x52, 0x99, 0x6e, 0x57}},
+                                         256};
+const DEVPROPKEY k_in_local_machine_container = {
+    {0x8c7ed206, 0x3f8a, 0x4827, {0xb3, 0xab, 0xae, 0x9e, 0x1f, 0xae, 0xfc, 0x6c}}, 4};
+
+/*!
+ * The camera @p link is part of the computer: Windows puts it in the computer's own device container
+ * (DEVPKEY_Device_InLocalMachineContainer), which for a USB camera means a port the firmware declares as not
+ * user-accessible. Firmware that declares nothing reads as external, so a "no" is not proof; the order of the
+ * list decides then. A software camera sits in that container too and is not a built-in camera.
+ */
+bool
+is_builtin(const wchar_t *link)
+{
+	wchar_t id[MAX_DEVICE_ID_LEN + 1] = {0};
+	DEVPROPTYPE type = 0;
+	ULONG size = sizeof(id) - sizeof(id[0]);
+	if (CM_Get_Device_Interface_PropertyW(link, &k_device_instance_id, &type, (PBYTE)id, &size, 0) != CR_SUCCESS ||
+	    type != DEVPROP_TYPE_STRING) {
+		return false;
+	}
+	if (_wcsnicmp(id, L"ROOT\\", 5) == 0 || _wcsnicmp(id, L"SWD\\", 4) == 0) {
+		return false;
+	}
+	DEVINST dev = 0;
+	if (CM_Locate_DevNodeW(&dev, id, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS) {
+		return false;
+	}
+	DEVPROP_BOOLEAN local = DEVPROP_FALSE;
+	size = sizeof(local);
+	return CM_Get_DevNode_PropertyW(dev, &k_in_local_machine_container, &type, (PBYTE)&local, &size, 0) ==
+	           CR_SUCCESS &&
+	       type == DEVPROP_TYPE_BOOLEAN && local != DEVPROP_FALSE;
 }
 
 //! "Deny" in one of the camera privacy switches, read without opening anything.
@@ -479,16 +525,14 @@ type_fps(IMFMediaType *t)
 }
 
 /*!
- * The best native mode at or below the request: the largest area, then the
- * highest frame rate (capped at the requested one). Among equals the first
- * listed wins (drivers list their preferred subtype first). AddRef'd.
+ * The best native mode for the request (ot_camera_mode_better). Among equals the
+ * first listed wins (drivers list their preferred subtype first). AddRef'd.
  */
 IMFMediaType *
 pick_native(IMFSourceReader *r, const struct ot_capture_request *req, double *out_fps)
 {
 	IMFMediaType *best = nullptr;
-	uint64_t best_area = 0;
-	double best_fps = 0.0;
+	struct ot_camera_mode best_mode = {0, 0, 0.0};
 	for (DWORD i = 0;; i++) {
 		IMFMediaType *t = nullptr;
 		if (FAILED(r->GetNativeMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, i, &t))) {
@@ -499,19 +543,18 @@ pick_native(IMFSourceReader *r, const struct ot_capture_request *req, double *ou
 		const bool video = SUCCEEDED(t->GetGUID(MF_MT_MAJOR_TYPE, &major)) && major == MFMediaType_Video;
 		const double fps = type_fps(t);
 		if (video && SUCCEEDED(MFGetAttributeSize(t, MF_MT_FRAME_SIZE, &w, &h)) && w > 0 && h > 0 &&
-		    w <= req->width && h <= req->height && fps > 0.0 && fps <= (double)req->fps + 0.5) {
-			const uint64_t area = (uint64_t)w * h;
-			if (best == nullptr || area > best_area || (area == best_area && fps > best_fps + 0.01)) {
+		    fps > 0.0) {
+			const struct ot_camera_mode m = {w, h, fps};
+			if (best == nullptr || ot_camera_mode_better(&m, &best_mode, req)) {
 				safe_release(best);
 				best = t;
 				best->AddRef();
-				best_area = area;
-				best_fps = fps;
+				best_mode = m;
 			}
 		}
 		safe_release(t);
 	}
-	*out_fps = best_fps;
+	*out_fps = best_mode.fps;
 	return best;
 }
 
@@ -587,7 +630,8 @@ ot_capture_platform_enumerate(struct ot_camera_info *out, uint32_t max)
 			const size_t ll = strlen(c->locator);
 			ot_copy_str(c->key, sizeof(c->key),
 			            ll < sizeof(c->key) ? c->locator : c->locator + (ll - (sizeof(c->key) - 1)));
-			c->builtin = false; // Media Foundation does not say; the first listed is the default
+			c->builtin = is_builtin(link);
+			(void)ot_parse_vid_pid(c->locator, &c->vid, &c->pid);
 			if (c->locator[0] != '\0') {
 				k++;
 			}
@@ -597,6 +641,55 @@ ot_capture_platform_enumerate(struct ot_camera_info *out, uint32_t max)
 	}
 	free_devices(devs, n);
 	return k;
+}
+
+extern "C" bool
+ot_capture_platform_read_modes(const struct ot_camera_info *cam, struct ot_camera_modes *out)
+{
+	if (!mf_available() || ot_capture_platform_authorization() != OT_CAMERA_AUTHORIZED) {
+		return false;
+	}
+	com_scope com;
+	mf_scope mf;
+	if (!mf.owned) {
+		return false;
+	}
+	IMFMediaSource *source = nullptr;
+	IMFPresentationDescriptor *pd = nullptr;
+	DWORD streams = 0;
+	if (SUCCEEDED(create_source(cam->locator, &source)) && SUCCEEDED(source->CreatePresentationDescriptor(&pd))) {
+		pd->GetStreamDescriptorCount(&streams);
+	}
+	bool video = false; // the first video stream is the one open() reads
+	for (DWORD s = 0; s < streams && !video; s++) {
+		BOOL selected = FALSE;
+		IMFStreamDescriptor *sd = nullptr;
+		IMFMediaTypeHandler *types = nullptr;
+		GUID major = GUID_NULL;
+		DWORD n = 0;
+		if (SUCCEEDED(pd->GetStreamDescriptorByIndex(s, &selected, &sd)) &&
+		    SUCCEEDED(sd->GetMediaTypeHandler(&types)) && SUCCEEDED(types->GetMajorType(&major)) &&
+		    major == MFMediaType_Video && SUCCEEDED(types->GetMediaTypeCount(&n))) {
+			video = true;
+			for (DWORD i = 0; i < n; i++) {
+				IMFMediaType *t = nullptr;
+				UINT32 w = 0, h = 0;
+				if (SUCCEEDED(types->GetMediaTypeByIndex(i, &t)) &&
+				    SUCCEEDED(MFGetAttributeSize(t, MF_MT_FRAME_SIZE, &w, &h))) {
+					ot_camera_modes_add(out, w, h);
+				}
+				safe_release(t);
+			}
+		}
+		safe_release(types);
+		safe_release(sd);
+	}
+	safe_release(pd);
+	if (source != nullptr) {
+		source->Shutdown();
+		safe_release(source);
+	}
+	return out->total > 0;
 }
 
 extern "C" bool
@@ -711,8 +804,7 @@ ot_capture_platform_open(const struct ot_camera_info *cam,
 	safe_release(attr);
 	if (FAILED(hr)) {
 		describe_hr(hr, why, sizeof(why));
-		snprintf(err, err_size, "camera '%s': no usable mode at or below %ux%u@%u (%s)", cam->name, req->width,
-		         req->height, req->fps, why);
+		snprintf(err, err_size, "camera '%s' did not start: %s", cam->name, why);
 		mf_teardown(m);
 		delete m;
 		ot_capture_close(c);

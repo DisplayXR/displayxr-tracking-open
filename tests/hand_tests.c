@@ -589,7 +589,7 @@ test_capture_share(const char *dir)
 	char sel[1100];
 	snprintf(sel, sizeof(sel), "file:%s", path);
 	struct ot_camera_info cam;
-	check(ot_capture_resolve(sel, &cam), "file camera resolves");
+	check(ot_capture_resolve(sel, &cam, NULL, 0), "file camera resolves");
 	const struct ot_capture_request req = {32, 24, 30};
 	struct ot_capture *a = NULL, *b = NULL;
 	char err[256];

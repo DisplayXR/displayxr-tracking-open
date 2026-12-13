@@ -32,6 +32,32 @@ tracker of its own: a laptop webcam is enough for head-coupled parallax.
   name), so no `DEVICE` value can select one. The hands role reaches such a camera only through
   the runtime's shared-camera slots.
 
+## Which camera
+
+With `DEVICE` empty both roles choose with the same rule (`src/ot_camera_choice.h`):
+
+1. **A stereo camera is skipped** (such as a USB stereo camera that puts both eyes in one picture:
+   the tracker would see two faces, or one squeezed). It is recognised by its USB id, or because
+   *every* size it lists is at least 2.5 times as wide as high.
+2. **An uncertain camera goes last**: one that lists no ordinary size at or below 1920×1080 (a
+   squeezed stereo picture has an ordinary shape, but a webcam always offers a small size too), or
+   whose sizes cannot be read. It is used only when nothing better opens.
+3. Among the rest, the built-in camera goes first, then the system's order. A camera the other
+   role has open in the same process goes before all of them.
+
+When the chosen camera does not open, stops, or sends no picture for 10 s (another application may
+hold it), the next one is tried at once, and the failed one is left alone for 2 s, doubling to
+30 s. The list of cameras is read every 2 s while none is open, so a camera that is plugged in is
+tried at once. A camera that works is kept, also when a better one appears.
+
+`DEVICE` set to anything is always honoured, also for a stereo camera. The log names the camera
+used and every one skipped or failed, with the reason, once per change.
+
+Windows: the built-in camera is the one Windows places in the computer's own device container
+(built from documentation, not yet checked on hardware; a laptop whose firmware does not declare
+it reads as external, and the order decides). Reading a camera's sizes opens the device without
+starting it, once per connection; a known stereo camera is never opened for that.
+
 ## How it works
 
 One thread per started provider. Per camera frame (the newest; older ones are dropped):
@@ -288,6 +314,8 @@ ctest --test-dir build --output-on-failure
 | `unit-roi` | the ROI affine, the letterbox, ROI rotation from the eye corners, the sampler (BGRA = RGB, mirroring, padding) | no |
 | `unit-decode` | anchors, box / keypoint decoding, sigmoid, NMS, ROI from a detection | no |
 | `unit-viewer` | display = T + R·p, the iris scale on the display eyes but not on the raw camera block, a pitched camera, loss | no |
+| `unit-camera-choice`, `unit-camera-mode` | which camera is chosen from a list (stereo cameras skipped, uncertain ones last, built-in first, `DEVICE` honoured), which mode of a camera | no |
+| `unit-camera-open` | the same selection over a scripted backend: the next camera when one fails, the growing waits, plug and unplug, two roles on one camera, a tracker camera never opened | no |
 | `unit-pack` | manifest parsing (and refusals); the repository's pack | no |
 | `negotiate`, `decline-*` | ABI gate, declared settings; probe declines cleanly (ENABLE=0, no models, no camera) | no |
 | `blank`, `face`, `face-coreml` | the fake host drives probe / describe / start / status / stop with the **file camera**: a grey frame (running, nothing pushed, restartable), a public-domain portrait (tracked samples, plausible eyes, the camera block, increasing `capture_ns`, nothing after stop) | yes |
@@ -324,8 +352,8 @@ open-tracking` lists them.
 | Key | Default | |
 |---|---|---|
 | `ENABLE` | 1 | 0: probe declines. On by default, unlike the simulated providers: installing a real provider is the opt-in, the runtime's own `enabled` switch and per-screen arbitration decide the rest, and the camera opens only when a viewer is needed |
-| `DEVICE` | built-in | index, a substring of the name, or `file:<ppm or .txt list>` (tests) |
-| `WIDTH`, `HEIGHT`, `FPS` | 1280, 720, 30 | the best mode at or below |
+| `DEVICE` | automatic | empty: see *Which camera*; else an index, a substring of the name, or `file:<ppm or .txt list>` (tests) |
+| `WIDTH`, `HEIGHT`, `FPS` | 1280, 720, 30 | the best mode at or below; a camera that has none gives its smallest |
 | `HFOV_DEG` | 70 | the camera's horizontal field of view; the distance scales with it. Measure it once: at distance D, the visible width W gives `2·atan(W / 2D)` |
 | `MIRROR` | 0 | the camera mirrors its image |
 | `EP` | cpu | `cpu`, `coreml` (macOS; Neural Engine by default, see `COREML_UNITS`) |
@@ -442,12 +470,12 @@ HKLM\Software\DisplayXR\Trust\Allowlist\<sha256 of the DLL>     the provenance a
   declarations (`get_claimed_cameras`, ADR-043 Amendment 5) are not exposed to providers; a host
   slot that answers "may I open this device?" would cover cameras not on the built-in list.
 - Windows: a GPU execution provider (the DirectML build of ONNX Runtime stopped at an older
-  release; the CPU one runs today); telling the built-in camera from an external one (Media
-  Foundation does not say: the first listed camera is the default, `DEVICE` picks another).
+  release; the CPU one runs today).
 - Windows under the service: the viewer role (in `displayxr-tracking-host`) and the hands role (in
   `displayxr-service`) open the same webcam from two processes. Whether Windows' camera frame
-  server lets both stream depends on the Windows version and the camera; the second open retries
-  every 2 s and logs "in use by another application" (design §11.7).
+  server lets both stream depends on the Windows version and the camera; when it does not, the
+  second role takes the next suitable webcam, else it waits and says "in use by another
+  application" (design §11.7).
 - Hands: a live-camera test (incl. two hands), a per-user hand-size calibration on a webcam (the
   shared camera measures it), a proper thumb frame; under the service the two roles run in
   different processes (design §11.7).

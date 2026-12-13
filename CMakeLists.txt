@@ -76,6 +76,7 @@ set(OPENTRACK_CORE_SOURCES
 	src/ot_hand_geom.c
 	src/ot_hand_pose.c
 	src/ot_hands.c
+	src/ot_camera_choice.c
 	src/ot_camera_refusal.c
 	src/ot_json.c
 	src/ot_pack.c
@@ -119,7 +120,7 @@ if(APPLE)
 		"-framework CoreMedia" "-framework CoreVideo")
 endif()
 if(WIN32)
-	target_link_libraries(${OPENTRACK_PROVIDER} PRIVATE shell32 ole32 uuid advapi32 mfplat mf mfreadwrite mfuuid)
+	target_link_libraries(${OPENTRACK_PROVIDER} PRIVATE shell32 ole32 uuid advapi32 cfgmgr32 mfplat mf mfreadwrite mfuuid)
 else()
 	find_package(Threads REQUIRED)
 	target_link_libraries(${OPENTRACK_PROVIDER} PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
@@ -221,6 +222,21 @@ if(OPENTRACK_BUILD_TESTS)
 		add_test(NAME unit-${_case} COMMAND open-tracking-hand-tests ${_case})
 	endforeach()
 	add_test(NAME unit-capture-share COMMAND open-tracking-hand-tests capture-share ${CMAKE_BINARY_DIR})
+
+	# The camera choice: the pure rules, and the real selection code over a scripted camera backend.
+	add_executable(open-tracking-camera-tests tests/camera_tests.c ${OPENTRACK_CORE_SOURCES} src/ot_capture_common.c
+		src/ot_capture_file.c)
+	target_include_directories(open-tracking-camera-tests SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+	target_include_directories(open-tracking-camera-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+	if(WIN32)
+		target_link_libraries(open-tracking-camera-tests PRIVATE shell32 ole32 uuid)
+	else()
+		target_link_libraries(open-tracking-camera-tests PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
+	endif()
+	opentrack_warnings(open-tracking-camera-tests)
+	foreach(_case choice mode open)
+		add_test(NAME unit-camera-${_case} COMMAND open-tracking-camera-tests ${_case})
+	endforeach()
 
 	# The vendored headers stay compilable on their own.
 	add_library(opentrack-header-check OBJECT tests/header_check.c)

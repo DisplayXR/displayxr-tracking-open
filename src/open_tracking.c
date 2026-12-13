@@ -55,9 +55,11 @@ static const struct xrt_component_setting_desc g_descs[] = {
      "0: probe declines. On by default: installing the provider is the opt-in, and the runtime's own Enabled "
      "switch and per-screen arbitration decide the rest"},
     {"DEVICE", XRT_COMPONENT_SETTING_TYPE_STRING, "",
-     "camera: empty = the built-in camera (else the first), an index, or a substring of the name"},
-    {"WIDTH", XRT_COMPONENT_SETTING_TYPE_INT, "1280", "capture width: the best mode at or below it"},
-    {"HEIGHT", XRT_COMPONENT_SETTING_TYPE_INT, "720", "capture height: the best mode at or below it"},
+     "camera: empty = automatic (the built-in camera, else the first webcam; a stereo camera is skipped), an index, or "
+     "a substring of the name"},
+    {"WIDTH", XRT_COMPONENT_SETTING_TYPE_INT, "1280", "capture width: the best mode at or below it, else the smallest"},
+    {"HEIGHT", XRT_COMPONENT_SETTING_TYPE_INT, "720",
+     "capture height: the best mode at or below it, else the smallest"},
     {"FPS", XRT_COMPONENT_SETTING_TYPE_INT, "30", "capture rate: the highest at or below it"},
     {"HFOV_DEG", XRT_COMPONENT_SETTING_TYPE_FLOAT, "70",
      "the camera's horizontal field of view in degrees (10..170): sets the focal length, so the distance "
@@ -217,6 +219,9 @@ struct ot_config
 	uint32_t stats_s;
 };
 
+//! A state's detail may list every connected camera with a reason.
+#define OT_DETAIL_MAX 900
+
 struct ot_provider
 {
 	ot_mutex lock; //!< guards the fields below the line
@@ -228,7 +233,7 @@ struct ot_provider
 	struct ot_config cfg;
 	// ---- guarded by lock
 	enum ot_state state;
-	char detail[256];
+	char detail[OT_DETAIL_MAX];
 	char camera_name[OT_CAMERA_NAME_MAX];
 	char camera_key[OT_CAMERA_KEY_MAX];
 	char ep_used[64];
@@ -241,7 +246,7 @@ static struct ot_ort *g_ort = NULL;
 static void
 set_state(enum ot_state s, const char *fmt, ...)
 {
-	char d[256] = "";
+	char d[OT_DETAIL_MAX] = "";
 	if (fmt != NULL) {
 		va_list ap;
 		va_start(ap, fmt);
@@ -552,7 +557,8 @@ worker(void *arg)
 	}
 
 	struct ot_camera_info cam;
-	bool is_file = strncmp(c->device, "file:", 5) == 0;
+	memset(&cam, 0, sizeof(cam));
+	const bool is_file = strncmp(c->device, "file:", 5) == 0;
 	if (!is_file) {
 		enum ot_camera_auth auth = ot_capture_authorization();
 		if (auth == OT_CAMERA_NOT_DETERMINED) {
@@ -577,21 +583,20 @@ worker(void *arg)
 	memset(&k, 0, sizeof(k));
 	int64_t last_pose_read = 0;
 	bool first_sample = true;
+	char choice[OT_DETAIL_MAX] = "", logged_choice[OT_DETAIL_MAX] = "";
+	int64_t opened_ns = 0, first_frame_ns = 0; // of the open camera; 0 = no frame yet
 	struct ot_stats stats;
 	memset(&stats, 0, sizeof(stats));
 	stats.since_ns = ot_monotonic_ns();
 
 	while (!g_p.stop) {
 		if (cap == NULL) {
-			if (!ot_capture_resolve(c->device, &cam)) {
-				set_state(OT_STATE_NO_CAMERA, "no camera matches DEVICE='%s'", c->device);
-				if (wait_or_stop(2000)) {
+			if (!ot_capture_open_selected(c->device, &c->req, &g_p.stop, &cam, &cap, choice,
+			                              sizeof(choice))) {
+				if (g_p.stop) {
 					break;
 				}
-				continue;
-			}
-			if (!ot_capture_open(&cam, &c->req, &cap, err, sizeof(err))) {
-				set_state(OT_STATE_NO_CAMERA, "%s", err);
+				set_state(OT_STATE_NO_CAMERA, "%s", choice);
 				if (wait_or_stop(2000)) {
 					break;
 				}
@@ -608,16 +613,36 @@ worker(void *arg)
 			read_pose(cam.key, &pose, true);
 			last_pose_read = ot_monotonic_ns();
 			ot_face_tracker_reset(tracker);
-			set_state(OT_STATE_RUNNING, "%s, %ux%u @ %.0f fps, HFOV %.0f deg (f = %.0f px)", cam.name, w, h,
-			          (double)fps, (double)c->hfov_deg, (double)k.f);
+			opened_ns = last_pose_read;
+			first_frame_ns = 0;
+			fb.frame.seq = 0; // a new stream counts from 1 again
 		}
 		if (!ot_capture_take(cap, &fb, 500)) {
-			if (ot_capture_lost(cap)) {
+			const int64_t t = ot_monotonic_ns();
+			const bool silent =
+			    first_frame_ns == 0 && c->device[0] == '\0' && t - opened_ns > OT_CAMERA_FIRST_FRAME_NS;
+			if (ot_capture_lost(cap) || silent) {
 				ot_capture_close(cap);
 				cap = NULL;
-				set_state(OT_STATE_NO_CAMERA, "the camera went away");
+				ot_capture_note_lost(&cam, first_frame_ns != 0 ? t - first_frame_ns : 0);
+				if (first_frame_ns != 0) {
+					set_state(OT_STATE_NO_CAMERA, "the camera went away");
+				}
 			}
 			continue;
+		}
+		if (first_frame_ns == 0) {
+			// Announced on the first frame: a camera another application holds may open and send nothing.
+			first_frame_ns = ot_monotonic_ns();
+			if (strcmp(choice, logged_choice) != 0) {
+				ot_copy_str(logged_choice, sizeof(logged_choice), choice);
+				log_line("camera: %s", choice);
+			}
+			uint32_t w, h;
+			float fps;
+			ot_capture_mode(cap, &w, &h, &fps);
+			set_state(OT_STATE_RUNNING, "%s, %ux%u @ %.0f fps, HFOV %.0f deg (f = %.0f px)", cam.name, w, h,
+			          (double)fps, (double)c->hfov_deg, (double)k.f);
 		}
 		fb.frame.image.mirrored = c->mirror;
 		if (fb.frame.image.width != k.width || fb.frame.image.height != k.height) {
@@ -723,10 +748,10 @@ ot_probe(struct xrt_tracking_plugin_instance **out_inst)
 		return XRT_ERROR_PROBER_NOT_SUPPORTED;
 	}
 	struct ot_camera_info cam;
-	if (!ot_capture_resolve(c.device, &cam)) {
+	char why[OT_DETAIL_MAX];
+	if (!ot_capture_resolve(c.device, &cam, why, sizeof(why))) {
 #if OT_HAVE_CAMERA_BACKEND
-		log_line("declined: no camera%s%s%s", c.device[0] != '\0' ? " matches DEVICE='" : "", c.device,
-		         c.device[0] != '\0' ? "'" : "");
+		log_line("declined: %s", why);
 #else
 		log_line("declined: no camera backend on this OS yet (only DEVICE=file:<ppm> for tests)");
 #endif
