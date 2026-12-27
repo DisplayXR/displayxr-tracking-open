@@ -390,3 +390,56 @@ step for it is open). The focal length comes from `HFOV_DEG` × the camera pose'
   display's declared camera pose (runtime #2296) in place of the bezel prior.
 - Thumb orientation (a proper thumb frame), and `XR_EXT_hand_interaction` / aim-pose conventions
   beyond `khr/simple_controller`.
+
+## 12. The head-fixed eye point (viewer role)
+
+**Problem.** In a blink the lid hides the iris and the face mesh guesses it: the iris centre moves
+and the iris shrinks at the same moment. Direction and depth both jump on a head that is still, and
+a consumer that extrapolates continues the jump.
+
+**The point.** `ot_head_frame.c` fits, per frame, an affine map from a nominal upper face to the
+mesh (least squares, closed form) and learns where each iris centre sits in that frame while the
+eye is open. The reported eye is always the fit evaluated at the learned point. Nothing switches
+when the lids move; only the learning pauses.
+
+- *Affine, not a similarity:* the result is then a fixed weighted sum of mesh points with weights
+  that sum to 1, which follows a rigid head exactly whatever its shape. A similarity would leave an
+  error that depends on how much the person differs from the nominal face, and that turns with the head.
+- *Landmarks:* the bridge and upper sides of the nose, and the temples beside the eyes (20 points).
+  The temples matter: the bridge is 2 cm wide and the eyes are 3 cm to its side. Not the inner brows or
+  the glabella: on an edited public-domain portrait (lids closed, mouth corners pulled, brows raised by
+  image warps) they followed the brows, and adding them made the eye point worse in a blink too.
+- *Learning:* a running mean over the first 3 s of open-eye capture time, exponential after that.
+  The first value is the ordinary eye point of that frame, so the change-over has no step.
+- *Consequence:* a glance no longer moves the reported eye; a gaze that stays moves it within
+  seconds, by the few mm the iris centre moves.
+
+**Openness** is the lid gap / eye width in the head frame (so a turn does not change it) against the
+person's own open level. The level is an aspect that held for 0.4 s, longer than the closed part of
+a blink; it follows slowly after that, and never down to an eye that is less than 0.6 open. If the lids then
+open much wider, the level was learned on a closed eye: the point is relearned quickly from where it
+is. After 1 s without a face everything is forgotten; the next face may be another person's.
+
+**Depth.** The iris's width and height are learned the same way, relative to the head's scale in the
+image at that eye. The two estimates (README, step 4) and their weights are unchanged, but both now follow the
+head's size, not the visible iris. There is therefore no weight to blend during a blink and no
+step where the two disagree. The units stay as honest as before: the scale still comes from the
+iris and separation priors, and the average distance matches the raw measurement's (within 1 % in the tests).
+
+**Filtering.** The middle of the eyes is filtered as a direction and a depth, so a depth error moves the
+eyes along their ray only. Depth is held steadier at rest (half the cutoff) and follows faster with
+speed (twice the beta): it trails less than before above about 0.17 m/s, and up to 3 mm more on a
+slower lean. The eye vector is not held steadier in depth, because a turning head moves it slowly.
+
+**The camera-space block** stays this frame's own iris measurement. The flag is per sample and a
+provider may leave it clear (`xrt_tracking_plugin.h`), so it is cleared where the iris is a guess:
+
+- for up to 0.6 s after either eye starts to close, until it opens again;
+- while both eyes are shut;
+- until both eyes have been seen open.
+
+It comes back while *one* eye is **held** closed. The calibration of §10 asks for exactly that
+("close your left eye") and takes no sample without the block.
+
+**Shown and not shown.** The tests use synthetic faces; what a blink does to the mesh is an
+assumption in them. It has not been verified on a person in front of a camera.

@@ -71,6 +71,8 @@ ot_eye_params_defaults(struct ot_eye_params *p)
 	p->iris_pop_sigma = 0.05f;
 	p->ipd_pop_sigma = 0.06f;
 	p->yaw_sigma_gain = 0.25f;
+	p->head_fixed = true;
+	p->learn_openness = 0.88f;
 }
 
 static float

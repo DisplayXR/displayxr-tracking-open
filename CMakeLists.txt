@@ -73,6 +73,7 @@ endfunction()
 set(OPENTRACK_CORE_SOURCES
 	src/ot_eyes.c
 	src/ot_face_geom.c
+	src/ot_head_frame.c
 	src/ot_hand_geom.c
 	src/ot_hand_pose.c
 	src/ot_hands.c
@@ -201,6 +202,19 @@ if(OPENTRACK_BUILD_TESTS)
 
 	foreach(_case one-euro pixel-dir distance roi decode viewer camera-refusal)
 		add_test(NAME unit-${_case} COMMAND open-tracking-unit-tests ${_case})
+	endforeach()
+	# The head-fixed eye point on synthetic faces that blink, move, turn, wink and smile.
+	add_executable(open-tracking-blink-tests tests/blink_tests.c ${OPENTRACK_CORE_SOURCES})
+	target_include_directories(open-tracking-blink-tests SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+	target_include_directories(open-tracking-blink-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+	if(WIN32)
+		target_link_libraries(open-tracking-blink-tests PRIVATE shell32 ole32 uuid)
+	else()
+		target_link_libraries(open-tracking-blink-tests PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
+	endif()
+	opentrack_warnings(open-tracking-blink-tests)
+	foreach(_case fit still moving wink start new-person smile noise look-down camera-block rates broken)
+		add_test(NAME unit-blink-${_case} COMMAND open-tracking-blink-tests ${_case})
 	endforeach()
 	add_test(NAME unit-pack COMMAND open-tracking-unit-tests pack ${OPENTRACK_PACK})
 
