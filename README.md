@@ -64,8 +64,8 @@ One thread per started provider. Per camera frame (the newest; older ones are dr
      by the host's per-user `viewer_iris_scale` (from `get_camera_pose`).
 5. **One Euro filters** (Casiez, Roussel, Vogel, CHI 2012; implemented here) in the camera frame:
    the middle of the two eyes as a direction (`x/z`, `y/z`) and a depth, and the left-to-right eye
-   vector (`FILTER_MIN_CUTOFF` 1 Hz, `FILTER_BETA` 3 per m/s, `FILTER_D_CUTOFF` 1 Hz). The depth
-   uses half the cutoff and twice the beta: steadier at rest, no slower on a normal lean. With
+   vector (`FILTER_MIN_CUTOFF` 1 Hz, `FILTER_BETA` 3 per m/s, `FILTER_D_CUTOFF` 1 Hz). The middle
+   uses seven times the beta, so it follows a moving head closely, and its depth half the cutoff at rest. With
    `HEAD_FIXED_EYES=0`: one filter per coordinate of each eye.
 6. **Display space**: `eye = T + R · p` with the camera's pose as the runtime answers it
    (`host->get_camera_pose`: display-declared > user calibration > placement hint > the default
@@ -344,7 +344,7 @@ open-tracking` lists them.
 | `DETECT_EVERY`, `DETECT_MIN`, `PRESENCE_MIN` | 0, 0.5, 0.5 | |
 | `IRIS_MM`, `IPD_MM` | 11.7, 63 | population priors |
 | `HEAD_FIXED_EYES` | 1 | report each eye where it sits in the head, so a blink does not move it; 0: this frame's iris, with the earlier per-coordinate filter and the camera block on every frame |
-| `FILTER_MIN_CUTOFF`, `FILTER_BETA`, `FILTER_D_CUTOFF` | 1.0, 3.0, 1.0 | One Euro; the depth uses 0.5 × the cutoff and 2 × the beta (not with `HEAD_FIXED_EYES=0`) |
+| `FILTER_MIN_CUTOFF`, `FILTER_BETA`, `FILTER_D_CUTOFF` | 1.0, 3.0, 1.0 | One Euro; the middle of the eyes uses 7 × the beta, its depth 0.5 × the cutoff (not with `HEAD_FIXED_EYES=0`) |
 | `PERMISSION_TIMEOUT_S` | 120 | |
 | `STATS_S` | 0 | > 0: a timing / diagnostics log line every N s |
 

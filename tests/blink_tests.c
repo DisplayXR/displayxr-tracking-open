@@ -593,22 +593,22 @@ test_moving(void)
 	      on.side, on.depth);
 	check(off.side > 3.0 * on.side && off.depth > 5.0 * on.depth, "  off: %.2f and %.2f mm", off.side, off.depth);
 
-	// Lag: never more than with the setting off (the old filter). The one exception is depth on a slow lean.
+	// Lag: at most this share of what it is with the setting off (the per-eye filter), plus 0.5 mm.
 	static const struct
 	{
 		const char *name;
 		scene_fn fn;
-		double side_slack, depth_slack;
-	} k_m[5] = {{"everything at once", scene_moving, 0.5, 0.5},
-	            {"sideways 0.25 m/s", scene_slide, 0.5, 0.5},
-	            {"leaning in 0.25 m/s", scene_lean, 0.5, 0.5},
-	            {"leaning in 0.05 m/s", scene_lean_slowly, 0.5, 4.0},
-	            {"turning 50 deg/s", scene_turn, 0.5, 1.0}};
+		double side, depth;
+	} k_m[5] = {{"everything at once", scene_moving, 0.75, 0.8},
+	            {"sideways 0.25 m/s", scene_slide, 0.6, 1.0},
+	            {"leaning in 0.25 m/s", scene_lean, 1.0, 0.65},
+	            {"leaning in 0.05 m/s", scene_lean_slowly, 1.0, 1.0},
+	            {"turning 50 deg/s", scene_turn, 0.7, 1.0}};
 	for (int i = 0; i < 5; i++) {
 		run_scene(k_m[i].fn, 12.0, opt(true), &g_a);
 		run_scene(k_m[i].fn, 12.0, opt(false), &g_b);
 		const struct err a = worst_from_truth(&g_a, 1.5, 12.0), b = worst_from_truth(&g_b, 1.5, 12.0);
-		check(a.side <= b.side + k_m[i].side_slack && a.depth <= b.depth + k_m[i].depth_slack,
+		check(a.side <= k_m[i].side * b.side + 0.5 && a.depth <= k_m[i].depth * b.depth + 0.5,
 		      "%s: behind the true eye by %.1f / %.1f mm (side / depth), off %.1f / %.1f", k_m[i].name, a.side,
 		      a.depth, b.side, b.depth);
 	}

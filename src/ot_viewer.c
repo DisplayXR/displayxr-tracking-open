@@ -14,9 +14,10 @@
 // Without a face for longer than this, the next one may be another person.
 #define FORGET_NS 1000000000LL
 
-// Depth against direction: half the cutoff at rest, twice the rise with speed.
+// The middle of the head-fixed eyes is steady enough at rest to open up quickly when the head moves: this many times
+// the configured rise with speed. Depth, the noisier part, also has half the cutoff at rest.
+#define MID_BETA 7.0f
 #define DEPTH_MIN_CUTOFF 0.5f
-#define DEPTH_BETA 2.0f
 
 void
 ot_viewer_reset(struct ot_viewer *v)
@@ -72,21 +73,21 @@ filter_per_eye(struct ot_viewer *v, const struct ot_filter_params *fp, int64_t t
 
 /*!
  * The middle of the eyes as direction + depth, and the left-to-right vector. A depth error then moves the eyes along
- * their ray only, never sideways, and depth (the noisier part) can be held steadier than direction.
+ * their ray only, never sideways, and depth (the noisier part) can be held steadier at rest than direction.
  */
 static void
 filter_head(struct ot_viewer *v, const struct ot_filter_params *fp, int64_t t_ns, float eye[2][3])
 {
-	const float min_d = DEPTH_MIN_CUTOFF * fp->min_cutoff_hz, beta_d = DEPTH_BETA * fp->beta;
+	const float min_d = DEPTH_MIN_CUTOFF * fp->min_cutoff_hz, beta_mid = MID_BETA * fp->beta;
 	float mid[3], vec[3];
 	for (int i = 0; i < 3; i++) {
 		mid[i] = 0.5f * (eye[0][i] + eye[1][i]);
 		vec[i] = eye[1][i] - eye[0][i];
 	}
-	const float z = ot_one_euro(&v->f[2], mid[2], t_ns, min_d, beta_d, fp->d_cutoff_hz);
+	const float z = ot_one_euro(&v->f[2], mid[2], t_ns, min_d, beta_mid, fp->d_cutoff_hz);
 	for (int i = 0; i < 2; i++) {
 		// beta is per m/s: a direction's speed counts as metres at the viewer's depth.
-		mid[i] = z * ot_one_euro(&v->f[i], mid[i] / mid[2], t_ns, fp->min_cutoff_hz, fp->beta * z, fp->d_cutoff_hz);
+		mid[i] = z * ot_one_euro(&v->f[i], mid[i] / mid[2], t_ns, fp->min_cutoff_hz, beta_mid * z, fp->d_cutoff_hz);
 		vec[i] = ot_one_euro(&v->f[3 + i], vec[i], t_ns, fp->min_cutoff_hz, fp->beta, fp->d_cutoff_hz);
 	}
 	mid[2] = z;

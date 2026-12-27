@@ -427,9 +427,10 @@ step where the two disagree. The units stay as honest as before: the scale still
 iris and separation priors, and the average distance matches the raw measurement's (within 1 % in the tests).
 
 **Filtering.** The middle of the eyes is filtered as a direction and a depth, so a depth error moves the
-eyes along their ray only. Depth is held steadier at rest (half the cutoff) and follows faster with
-speed (twice the beta): it trails less than before above about 0.17 m/s, and up to 3 mm more on a
-slower lean. The eye vector is not held steadier in depth, because a turning head moves it slowly.
+eyes along their ray only. The head-fixed point is quiet at rest, so the filter may open up quickly when
+the head moves: both use seven times the configured beta, and trail a moving head by about half as much as
+the per-eye filter does. Depth is also held steadier at rest (half the cutoff). The eye vector keeps the
+configured beta and is not held steadier in depth, because a turning head moves it slowly.
 
 **The camera-space block** stays this frame's own iris measurement. The flag is per sample and a
 provider may leave it clear (`xrt_tracking_plugin.h`), so it is cleared where the iris is a guess:
