@@ -44,6 +44,12 @@ Copyright of the models: Google LLC, licensed under the Apache License, Version 
 <https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker>) describes the models'
 inputs, outputs and the region-of-interest schemes this provider re-implements.
 
+## Data in the source
+
+`ot_head_template` in `src/ot_head_frame.c`: 20 vertex positions, rounded to 0.1 mm, of MediaPipe's
+[canonical face model](https://github.com/google-ai-edge/mediapipe/blob/master/mediapipe/modules/face_geometry/data/canonical_face_model.obj)
+(copyright The MediaPipe Authors, Apache-2.0).
+
 ## Test fixtures (fetched by script, never committed)
 
 | File | Source | Licence |

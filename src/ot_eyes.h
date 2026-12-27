@@ -68,6 +68,8 @@ struct ot_eye_params
 	float iris_pop_sigma;  //!< relative spread of the iris diameter across people (0.05)
 	float ipd_pop_sigma;   //!< relative spread of the IPD across people (0.06)
 	float yaw_sigma_gain;  //!< relative error of the IPD estimate per unit of (1 - foreshortening) (0.25)
+	bool head_fixed;       //!< report the head-fixed eye point (ot_head_frame.h), not this frame's iris (true)
+	float learn_openness;  //!< learn that point only from an eye at least this open, 1 = the person's usual (0.88)
 };
 
 void

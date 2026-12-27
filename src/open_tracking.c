@@ -86,6 +86,9 @@ static const struct xrt_component_setting_desc g_descs[] = {
     {"FILTER_MIN_CUTOFF", XRT_COMPONENT_SETTING_TYPE_FLOAT, "1.0", "One Euro filter: cutoff at rest, Hz"},
     {"FILTER_BETA", XRT_COMPONENT_SETTING_TYPE_FLOAT, "3.0", "One Euro filter: cutoff increase per m/s"},
     {"FILTER_D_CUTOFF", XRT_COMPONENT_SETTING_TYPE_FLOAT, "1.0", "One Euro filter: speed cutoff, Hz"},
+    {"HEAD_FIXED_EYES", XRT_COMPONENT_SETTING_TYPE_BOOL, "1",
+     "1: each eye is reported where it sits in the head, learned while it is open, so a blink does not move it. "
+     "0: from this frame's iris"},
     {"PERMISSION_TIMEOUT_S", XRT_COMPONENT_SETTING_TYPE_INT, "120",
      "how long start waits for the user to answer the OS camera prompt"},
     {"STATS_S", XRT_COMPONENT_SETTING_TYPE_INT, "0",
@@ -310,6 +313,7 @@ read_config(struct ot_config *c)
 	ot_eye_params_defaults(&c->eyes);
 	c->eyes.iris_diameter_m = setting_float("IRIS_MM", 11.7f) / 1000.0f;
 	c->eyes.ipd_m = setting_float("IPD_MM", 63.0f) / 1000.0f;
+	c->eyes.head_fixed = setting_bool("HEAD_FIXED_EYES", true);
 	c->filter.min_cutoff_hz = setting_float("FILTER_MIN_CUTOFF", 1.0f);
 	c->filter.beta = setting_float("FILTER_BETA", 3.0f);
 	c->filter.d_cutoff_hz = setting_float("FILTER_D_CUTOFF", 1.0f);

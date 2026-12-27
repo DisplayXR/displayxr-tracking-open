@@ -48,6 +48,10 @@ One thread per started provider. Per camera frame (the newest; older ones are dr
    `MIRROR=1` is for a camera that mirrors anyway. Direction of pixel `(u, v)`:
    `normalize(-(u - cx)/f, -(v - cy)/f, 1)` (+X the user's right, +Y up, +Z toward the viewer),
    `f = (W/2) / tan(HFOV/2)`, principal point at the centre, no distortion.
+   **The iris is learned from, not reported** (`HEAD_FIXED_EYES`): a blink hides it and the mesh
+   guesses. Each eye is reported where it sits in the head, learned while it is open, in a head
+   frame fitted to the bridge of the nose and the temples; its iris size likewise. So a blink or a
+   wink moves neither the direction nor the depth (design §12).
 4. **Distance**, two estimates fused per eye by inverse variance:
    - *iris*: depth `Z = f · 11.7 mm / d`, `d` the iris contour's larger extent in px;
    - *separation*: depth `Z = f · 63 mm / |s3|`, `|s3|` the 3D distance between the iris centres in
@@ -58,9 +62,11 @@ One thread per started provider. Per camera frame (the newest; older ones are dr
      half the weight; a turned head shifts it to the iris.
    - The depth becomes a distance along the eye's ray (`Z / dir.z`). Both estimates are multiplied
      by the host's per-user `viewer_iris_scale` (from `get_camera_pose`).
-5. **One Euro filter** (Casiez, Roussel, Vogel, CHI 2012; implemented here) on each coordinate of
-   the two camera-space eye points (`FILTER_MIN_CUTOFF` 1 Hz, `FILTER_BETA` 3 per m/s,
-   `FILTER_D_CUTOFF` 1 Hz).
+5. **One Euro filters** (Casiez, Roussel, Vogel, CHI 2012; implemented here) in the camera frame:
+   the middle of the two eyes as a direction (`x/z`, `y/z`) and a depth, and the left-to-right eye
+   vector (`FILTER_MIN_CUTOFF` 1 Hz, `FILTER_BETA` 3 per m/s, `FILTER_D_CUTOFF` 1 Hz). The depth
+   uses half the cutoff and twice the beta: steadier at rest, no slower on a normal lean. With
+   `HEAD_FIXED_EYES=0`: one filter per coordinate of each eye.
 6. **Display space**: `eye = T + R · p` with the camera's pose as the runtime answers it
    (`host->get_camera_pose`: display-declared > user calibration > placement hint > the default
    prior, the top centre of the bezel), re-read every 2 s so a new calibration applies without a
@@ -70,7 +76,8 @@ One thread per started provider. Per camera frame (the newest; older ones are dr
    capture time: `EYES_VALID | TRACKING | HEAD_POSE_VALID | CAMERA_VALID`, the confidence = the
    landmark presence. The camera-space block (camera key = AVCaptureDevice `uniqueID`, per-eye
    direction + distance) is the **raw** measurement of the frame — unfiltered and not scaled by
-   the iris scale — because the runtime's camera-pose calibration solves against it. On loss: the
+   the iris scale — because the runtime's camera-pose calibration solves against it; it is left out
+   (`CAMERA_VALID` clear) during a blink and until both eyes have been seen open. On loss: the
    last known eyes with `TRACKING` clear; before the first face nothing (the runtime ignores a
    sample without eyes).
 
@@ -295,6 +302,7 @@ ctest --test-dir build --output-on-failure
 | `unit-hand-place` | the monocular placement recovers a known hand position to 1 mm and reprojects exactly; depth scales with the size prior; crop → camera axes | no |
 | `unit-hand-chirality`, `unit-hand-joints` | handedness from the 3D shape; the 21 → 26 mapping, -Z along bones, +Y out of the back, a right-handed basis, radii, pinch hysteresis | no |
 | `unit-hands`, `unit-capture-share` | side assignment, display = T + R·p (incl. a pitched camera), velocity, loss; one shared stream per device (file camera) | no |
+| `unit-blink-*` | synthetic faces that blink, wink, smile, look down, move and turn: the published eyes with `HEAD_FIXED_EYES` on and off against the known truth, no more lag than before, starting in a blink, another person, 15 / 30 / 60 fps, when the camera block is left out; a version that learns during a closure fails | no |
 | `hands-negotiate`, `hands-decline-*` | the input ABI gate, settings, presence UNKNOWN before probe; probe declines cleanly | no |
 | `hands-blank`, `hands`, `hands-mirror`, `hands-coreml` | through the input ABI with the file camera: two hand trackers on a RIG_LOCAL origin, PRESENT, nothing active on a grey frame; on a CC0 left-hand photo only the left hand, plausible metric joints, thumb side, bone axes (mirrored: the right hand) | yes |
 | `unit-stereo` | disparity of a shifted texture to 0.1 px, no match outside the range / without texture / off the image, the palm ratio, the hand-size factor settling and its clamp, a grey frame sampled as R = G = B | no |
@@ -335,7 +343,8 @@ open-tracking` lists them.
 | `THREADS` | 2 | CPU intra-op threads |
 | `DETECT_EVERY`, `DETECT_MIN`, `PRESENCE_MIN` | 0, 0.5, 0.5 | |
 | `IRIS_MM`, `IPD_MM` | 11.7, 63 | population priors |
-| `FILTER_MIN_CUTOFF`, `FILTER_BETA`, `FILTER_D_CUTOFF` | 1.0, 3.0, 1.0 | One Euro |
+| `HEAD_FIXED_EYES` | 1 | report each eye where it sits in the head, so a blink does not move it; 0: this frame's iris, with the earlier per-coordinate filter and the camera block on every frame |
+| `FILTER_MIN_CUTOFF`, `FILTER_BETA`, `FILTER_D_CUTOFF` | 1.0, 3.0, 1.0 | One Euro; the depth uses 0.5 × the cutoff and 2 × the beta (not with `HEAD_FIXED_EYES=0`) |
 | `PERMISSION_TIMEOUT_S` | 120 | |
 | `STATS_S` | 0 | > 0: a timing / diagnostics log line every N s |
 

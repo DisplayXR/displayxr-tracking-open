@@ -11,6 +11,13 @@
 #include <stdio.h>
 #include <string.h>
 
+// Without a face for longer than this, the next one may be another person.
+#define FORGET_NS 1000000000LL
+
+// Depth against direction: half the cutoff at rest, twice the rise with speed.
+#define DEPTH_MIN_CUTOFF 0.5f
+#define DEPTH_BETA 2.0f
+
 void
 ot_viewer_reset(struct ot_viewer *v)
 {
@@ -51,6 +58,46 @@ to_display(const struct ot_pose *pose, const float dir[3], float dist, float out
 	}
 }
 
+//! One filter per coordinate of each eye: what HEAD_FIXED_EYES=0 keeps.
+static void
+filter_per_eye(struct ot_viewer *v, const struct ot_filter_params *fp, int64_t t_ns, float eye[2][3])
+{
+	for (int e = 0; e < 2; e++) {
+		for (int i = 0; i < 3; i++) {
+			eye[e][i] =
+			    ot_one_euro(&v->f[e * 3 + i], eye[e][i], t_ns, fp->min_cutoff_hz, fp->beta, fp->d_cutoff_hz);
+		}
+	}
+}
+
+/*!
+ * The middle of the eyes as direction + depth, and the left-to-right vector. A depth error then moves the eyes along
+ * their ray only, never sideways, and depth (the noisier part) can be held steadier than direction.
+ */
+static void
+filter_head(struct ot_viewer *v, const struct ot_filter_params *fp, int64_t t_ns, float eye[2][3])
+{
+	const float min_d = DEPTH_MIN_CUTOFF * fp->min_cutoff_hz, beta_d = DEPTH_BETA * fp->beta;
+	float mid[3], vec[3];
+	for (int i = 0; i < 3; i++) {
+		mid[i] = 0.5f * (eye[0][i] + eye[1][i]);
+		vec[i] = eye[1][i] - eye[0][i];
+	}
+	const float z = ot_one_euro(&v->f[2], mid[2], t_ns, min_d, beta_d, fp->d_cutoff_hz);
+	for (int i = 0; i < 2; i++) {
+		// beta is per m/s: a direction's speed counts as metres at the viewer's depth.
+		mid[i] = z * ot_one_euro(&v->f[i], mid[i] / mid[2], t_ns, fp->min_cutoff_hz, fp->beta * z, fp->d_cutoff_hz);
+		vec[i] = ot_one_euro(&v->f[3 + i], vec[i], t_ns, fp->min_cutoff_hz, fp->beta, fp->d_cutoff_hz);
+	}
+	mid[2] = z;
+	// Not held like the depth: a turning head swings the eyes in depth at only a few cm/s.
+	vec[2] = ot_one_euro(&v->f[5], vec[2], t_ns, fp->min_cutoff_hz, fp->beta, fp->d_cutoff_hz);
+	for (int i = 0; i < 3; i++) {
+		eye[0][i] = mid[i] - 0.5f * vec[i];
+		eye[1][i] = mid[i] + 0.5f * vec[i];
+	}
+}
+
 bool
 ot_viewer_update(struct ot_viewer *v,
                  const struct ot_intrinsics *k,
@@ -63,17 +110,29 @@ ot_viewer_update(struct ot_viewer *v,
                  struct xrt_tracking_viewer_sample *out,
                  struct ot_eye_estimate *est_out)
 {
-	struct ot_eye_estimate est;
+	struct ot_eye_estimate raw, est; // this frame's irises; what is reported
+	memset(&raw, 0, sizeof(raw));
 	memset(&est, 0, sizeof(est));
-	bool ok = false;
+	bool raw_ok = false, ok = false, measured = false;
 	if (face != NULL && face->found) {
 		struct ot_face_obs obs;
 		ot_face_obs_from_landmarks((const float(*)[3])face->lm, &obs);
-		ok = ot_estimate_eyes(k, ep, &obs, &est);
+		raw_ok = ot_estimate_eyes(k, ep, &obs, &raw);
+		ok = measured = raw_ok;
+		est = raw;
+		if (ep->head_fixed) {
+			if (v->last_face_ns != 0 && capture_ns - v->last_face_ns > FORGET_NS) {
+				ot_head_frame_reset(&v->head);
+			}
+			if (ot_head_frame_update(&v->head, (const float(*)[3])face->lm, k->f, capture_ns, ep->learn_openness,
+			                         raw_ok, &obs, &measured)) {
+				ok = ot_estimate_eyes(k, ep, &obs, &est);
+			}
+		}
 	}
 	if (est_out != NULL) {
-		if (ok) {
-			*est_out = est;
+		if (raw_ok) {
+			*est_out = raw;
 		} else {
 			memset(est_out, 0, sizeof(*est_out));
 		}
@@ -92,6 +151,7 @@ ot_viewer_update(struct ot_viewer *v,
 		for (int i = 0; i < 6; i++) {
 			ot_one_euro_reset(&v->f[i]);
 		}
+		ot_head_frame_lost(&v->head);
 		return true;
 	}
 
@@ -101,14 +161,18 @@ ot_viewer_update(struct ot_viewer *v,
 	const float scale = pose->iris_scale > 0.0f ? pose->iris_scale : 1.0f;
 	float cam[2][3];
 	for (int e = 0; e < 2; e++) {
-		// Filter the camera-space point (metres), then map. The filter sees what the user
-		// does (head motion), not the pose.
-		float p[3];
 		for (int i = 0; i < 3; i++) {
-			p[i] = scale * est.distance_m[e] * est.dir[e][i];
-			cam[e][i] = ot_one_euro(&v->f[e * 3 + i], p[i], capture_ns, fp->min_cutoff_hz, fp->beta,
-			                        fp->d_cutoff_hz);
+			cam[e][i] = scale * est.distance_m[e] * est.dir[e][i];
 		}
+	}
+	// Filter the camera-space points (metres), then map. The filter sees what the user
+	// does (head motion), not the pose.
+	if (ep->head_fixed) {
+		filter_head(v, fp, capture_ns, cam);
+	} else {
+		filter_per_eye(v, fp, capture_ns, cam);
+	}
+	for (int e = 0; e < 2; e++) {
 		const float n = sqrtf(cam[e][0] * cam[e][0] + cam[e][1] * cam[e][1] + cam[e][2] * cam[e][2]);
 		float dir[3] = {cam[e][0] / n, cam[e][1] / n, cam[e][2] / n};
 		to_display(pose, dir, n, e == 0 ? out->left_eye : out->right_eye);
@@ -120,13 +184,15 @@ ot_viewer_update(struct ot_viewer *v,
 	out->confidence = face->presence;
 	out->flags = XRT_TRACKING_SAMPLE_EYES_VALID | XRT_TRACKING_SAMPLE_TRACKING | XRT_TRACKING_SAMPLE_HEAD_POSE_VALID;
 
-	struct xrt_tracking_camera_sample *c = &out->camera;
-	snprintf(c->camera_key, sizeof(c->camera_key), "%s", camera_key != NULL ? camera_key : "");
-	memcpy(c->left_dir, est.dir[0], sizeof(c->left_dir));
-	memcpy(c->right_dir, est.dir[1], sizeof(c->right_dir));
-	c->left_distance_m = est.distance_m[0];
-	c->right_distance_m = est.distance_m[1];
-	out->flags |= XRT_TRACKING_SAMPLE_CAMERA_VALID;
+	if (measured) {
+		struct xrt_tracking_camera_sample *c = &out->camera;
+		snprintf(c->camera_key, sizeof(c->camera_key), "%s", camera_key != NULL ? camera_key : "");
+		memcpy(c->left_dir, raw.dir[0], sizeof(c->left_dir));
+		memcpy(c->right_dir, raw.dir[1], sizeof(c->right_dir));
+		c->left_distance_m = raw.distance_m[0];
+		c->right_distance_m = raw.distance_m[1];
+		out->flags |= XRT_TRACKING_SAMPLE_CAMERA_VALID;
+	}
 
 	v->last = *out;
 	v->have_last = true;

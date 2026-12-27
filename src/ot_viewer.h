@@ -5,14 +5,18 @@
  * @brief  The viewer role: one face result -> one `xrt_tracking_viewer_sample`.
  *
  * Per analysed frame with a face:
- *  1. camera-space eye points from the landmarks (ot_estimate_eyes), the
- *     depth scaled by the viewer's per-user iris scale;
- *  2. a One Euro filter per coordinate of the two camera-space eye points;
+ *  1. camera-space eye points: the landmarks with each iris replaced by its
+ *     head-fixed place (ot_head_frame.h, so a blink does not move it), through
+ *     ot_estimate_eyes, the depth scaled by the viewer's per-user iris scale;
+ *  2. One Euro filters: the middle of the eyes as a direction (x/z, y/z) and a
+ *     depth, and the left-to-right vector; depth is held steadier at rest;
  *  3. display = T + R · p (the camera's pose as the runtime answers it, with
  *     its focal scale applied to the direction: normalize(u_x, u_y, k·u_z));
  *  4. the camera-space block: the RAW measurement of this frame (unfiltered,
  *     NOT scaled by the iris scale), which is what the runtime's calibration
- *     solves against.
+ *     solves against. Left out (CAMERA_VALID clear) during a blink.
+ * With ot_eye_params::head_fixed off, 1. uses this frame's irises, 2. is one
+ * filter per coordinate of each eye, and 4. is always there.
  * Without a face: the last known eyes with TRACKING clear (the runtime drops a
  * sample without EYES_VALID, so nothing is pushed before the first face).
  */
@@ -23,6 +27,7 @@
 
 #include "ot_eyes.h"
 #include "ot_face_tracker.h"
+#include "ot_head_frame.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -48,7 +53,8 @@ struct ot_filter_params
 
 struct ot_viewer
 {
-	struct ot_one_euro f[6];
+	struct ot_one_euro f[6]; //!< head-fixed: x/z, y/z, z of the middle, then the left-to-right vector; else per eye
+	struct ot_head_frame head;
 	bool have_last;
 	struct xrt_tracking_viewer_sample last;
 	int64_t last_face_ns;
@@ -59,7 +65,8 @@ ot_viewer_reset(struct ot_viewer *v);
 
 /*!
  * Build the sample for one analysed frame. Returns false when there is
- * nothing to push (no face yet). @p est (optional) receives the raw estimate.
+ * nothing to push (no face yet). @p est (optional) receives the raw estimate
+ * (zeros when the irises alone gave none).
  */
 bool
 ot_viewer_update(struct ot_viewer *v,

@@ -32,7 +32,8 @@ as pinned, hash-checked archives; never commit a model blob.
   chirality, 21 → 26 joints), `src/ot_hands.{c,h}` (sides, display mapping, filter) — all pure.
 - `src/ot_face_geom.{c,h}` — images, affine crops + sampler, anchors, decoding, NMS, ROIs (pure).
 - `src/ot_eyes.{c,h}` — landmarks -> camera-space eyes (iris + IPD depth fusion), quaternions,
-  the One Euro filter (pure).
+  the One Euro filter (pure). `src/ot_head_frame.{c,h}` — the head-fixed eye point: a blink must not
+  move the published eyes (pure; design §12, `tests/blink_tests.c`).
 - `src/ot_viewer.{c,h}` — one face result -> one `xrt_tracking_viewer_sample` (pure).
 - `src/ot_capture*.{c,h,m}` — capture: AVFoundation (macOS), the PPM file camera (tests, every
   OS), Media Foundation (`ot_capture_mf.cpp`, Windows), a stub (Linux); one shared,
@@ -61,7 +62,8 @@ as pinned, hash-checked archives; never commit a model blob.
 - `struct xrt_device` has no `struct_size`: the hands role must be rebuilt against a re-vendored
   `xrt_device.h` when the runtime changes it.
 - The camera-space block is the RAW measurement (unfiltered, not scaled by the iris scale): the
-  runtime's calibration solves against it.
+  runtime's calibration solves against it. Never fill it from the head-fixed eye point; leave it out
+  during a blink, but not while one eye is held closed (the calibration asks for that).
 - Shared C stays MSVC / MinGW portable (no `pid_t`, no C11 atomics, no `<unistd.h>` in headers);
   Objective-C only in `ot_capture_avf.m`, C++ (COM) only in `ot_capture_mf.cpp`.
 
